@@ -683,6 +683,18 @@ class CustomKeyboardService : InputMethodService() {
                     updateShiftLabelsOnly()
                 }
                 "back" -> {
+                    val icCheck = currentInputConnection
+                    val prevTxt = icCheck?.getTextBeforeCursor(28, 0)?.toString()
+                    val toRev = lastAutoCorrectedTo
+                    val fromRev = lastAutoCorrectedFrom
+                    if (prevTxt != null && toRev != null && fromRev != null && prevTxt.endsWith(toRev)) {
+                        icCheck.deleteSurroundingText(toRev.length, 0)
+                        icCheck.commitText(fromRev, 1)
+                        lastAutoCorrectedTo = null
+                        lastAutoCorrectedFrom = null
+                        return
+                    }
+                    lastAutoCorrectedTo = null
                     performDelete()
                     val loop = object : Runnable {
                         override fun run() {
@@ -706,6 +718,7 @@ class CustomKeyboardService : InputMethodService() {
                 "to_sym1" -> { currentLayer = 1; renderKeyboard() }
                 "font_menu" -> pal?.let { showFontMenuOverlay(k.rect, it, darkTheme) }
                 "punct_l", "punct_r" -> {
+                    applyAutoAccentBeforeSeparator()
                     currentInputConnection?.commitText(k.label, 1)
                     st.committedLen = k.label.length
                     if (k.baseChar != '\u0000' && longPressMap.containsKey(k.baseChar)) {
@@ -986,7 +999,7 @@ class CustomKeyboardService : InputMethodService() {
         val bottomBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(4), 0, 0) }
         bottomBar.addView(makePanelBtn("ABC", 1.8f, palette.bgAction, palette.textPrimary, kHeight, alphaPct) { currentLayer = 0; renderKeyboard() })
         bottomBar.addView(makePanelBtn("espacio", 5.2f, palette.bgKey, palette.textPrimary, kHeight, alphaPct) { currentInputConnection?.commitText(" ", 1) })
-        bottomBar.addView(makePanelBtn("⌫", 1.8f, palette.bgAction, palette.textPrimary, kHeight, alphaPct) { playSound(2); performDelete() })
+        bottomBar.addView(makeRepeatDeletePanelBtn(palette.bgAction, palette.textPrimary, kHeight, alphaPct))
         wrapper.addView(bottomBar)
 
         panelContainer.addView(wrapper)
@@ -1056,10 +1069,26 @@ class CustomKeyboardService : InputMethodService() {
         val bottomBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(4), 0, 0) }
         bottomBar.addView(makePanelBtn("ABC", 2.0f, palette.bgAction, palette.textPrimary, kHeight, alphaPct) { currentLayer = 0; renderKeyboard() })
         bottomBar.addView(makePanelBtn("Limpiar historial", 4.5f, palette.bgAction, palette.textPrimary, kHeight, alphaPct) { clipHistory.clear(); renderKeyboard() })
-        bottomBar.addView(makePanelBtn("⌫", 1.8f, palette.bgAction, palette.textPrimary, kHeight, alphaPct) { playSound(2); performDelete() })
+        bottomBar.addView(makeRepeatDeletePanelBtn(palette.bgAction, palette.textPrimary, kHeight, alphaPct))
         wrapper.addView(bottomBar)
 
         panelContainer.addView(wrapper)
+    }
+
+    private fun makeRepeatDeletePanelBtn(bgHex: String, textHex: String, kHeight: Int, alphaPct: Int): TextView {
+        val gd = GradientDrawable().apply { setColor(applyAlpha(bgHex, alphaPct)); cornerRadius = cachedRadiusPx }
+        val repeatTask = object : Runnable { override fun run() { performDelete(); mainHandler.postDelayed(this, 55) } }
+        return TextView(this).apply {
+            text = "⌫"; textSize = 16f; gravity = Gravity.CENTER; setTextColor(Color.parseColor(textHex)); background = gd
+            layoutParams = LinearLayout.LayoutParams(0, dp(kHeight), 1.8f).apply { setMargins(dp(2), 0, dp(2), 0) }
+            setOnTouchListener { v, ev ->
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> { v.isPressed = true; playSound(2); performDelete(); mainHandler.postDelayed(repeatTask, 300) }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { v.isPressed = false; mainHandler.removeCallbacks(repeatTask) }
+                }
+                true
+            }
+        }
     }
 
     private fun makePanelBtn(label: String, weight: Float, bgHex: String, textHex: String, kHeight: Int, alphaPct: Int, onClick: () -> Unit): TextView {
@@ -1076,6 +1105,68 @@ class CustomKeyboardService : InputMethodService() {
             layoutParams = LinearLayout.LayoutParams(0, dp(kHeight), weight).apply { setMargins(dp(2), 0, dp(2), 0) }
             setOnClickListener { playSound(1); onClick() }
         }
+    }
+
+    private var lastAutoCorrectedFrom: String? = null
+    private var lastAutoCorrectedTo: String? = null
+
+    private val autoAccentMap = mapOf(
+        "tambien" to "también", "ademas" to "además", "despues" to "después", "atras" to "atrás",
+        "aqui" to "aquí", "ahi" to "ahí", "alli" to "allí", "asi" to "así",
+        "sera" to "será", "seran" to "serán", "estara" to "estará", "estaran" to "estarán",
+        "esta" to "está", "estan" to "están", "tendra" to "tendrá", "podra" to "podrá",
+        "hara" to "hará", "dira" to "dirá", "vendra" to "vendrá", "quedo" to "quedó",
+        "paso" to "pasó", "llego" to "llegó", "salio" to "salió", "volvio" to "volvió",
+        "funciono" to "funcionó", "termino" to "terminó", "empezo" to "empezó", "comenzo" to "comenzó",
+        "envio" to "envió", "mando" to "mandó", "pidio" to "pidió",
+        "dia" to "día", "dias" to "días", "tio" to "tío", "tia" to "tía", "frio" to "frío",
+        "vacio" to "vacío", "mio" to "mío", "mia" to "mía", "energia" to "energía",
+        "todavia" to "todavía", "habia" to "había", "tenia" to "tenía", "sabia" to "sabía",
+        "podia" to "podía", "queria" to "quería", "debia" to "debía", "venia" to "venía",
+        "facil" to "fácil", "dificil" to "difícil", "util" to "útil", "inutil" to "inútil",
+        "arbol" to "árbol", "azucar" to "azúcar", "lapiz" to "lápiz", "movil" to "móvil",
+        "rapido" to "rápido", "rapida" to "rápida", "telefono" to "teléfono", "musica" to "música",
+        "numero" to "número", "numeros" to "números", "ultimo" to "último", "ultima" to "última",
+        "unico" to "único", "unica" to "única", "pagina" to "página", "codigo" to "código",
+        "publico" to "público", "practico" to "práctico", "automatico" to "automático",
+        "tecnico" to "técnico", "medico" to "médico", "basico" to "básico", "logico" to "lógico",
+        "magico" to "mágico", "clasico" to "clásico", "optimo" to "óptimo", "minimo" to "mínimo",
+        "maximo" to "máximo", "proximo" to "próximo", "sabado" to "sábado", "miercoles" to "miércoles",
+        "corazon" to "corazón", "razon" to "razón", "camion" to "camión", "avion" to "avión",
+        "balon" to "balón", "boton" to "botón", "limon" to "limón", "melocoton" to "melocotón",
+        "jamon" to "jamón", "raton" to "ratón", "cajon" to "cajón", "sillon" to "sillón",
+        "perdon" to "perdón", "adios" to "adiós", "ojala" to "ojalá", "quizas" to "quizás",
+        "algun" to "algún", "ningun" to "ningún", "segun" to "según", "comun" to "común",
+        "interes" to "interés", "ingles" to "inglés", "frances" to "francés", "japones" to "japonés",
+        "portugues" to "portugués", "cafe" to "café", "bebe" to "bebé", "sofa" to "sofá",
+        "papa" to "papá", "mama" to "mamá", "peru" to "Perú", "mexico" to "México"
+    )
+
+    private fun applyAutoAccentBeforeSeparator() {
+        val ic = currentInputConnection ?: return
+        val before = ic.getTextBeforeCursor(28, 0)?.toString() ?: return
+        if (before.isEmpty() || !before.last().isLetter()) return
+        var start = before.length - 1
+        while (start > 0 && before[start - 1].isLetter()) start--
+        val rawWord = before.substring(start)
+        if (rawWord.length < 3) return
+        val lower = rawWord.lowercase()
+        val correctedLower = autoAccentMap[lower] ?: when {
+            lower.endsWith("cion") && lower.length >= 5 -> lower.dropLast(4) + "ción"
+            lower.endsWith("sion") && lower.length >= 5 -> lower.dropLast(4) + "sión"
+            else -> null
+        } ?: return
+        if (correctedLower == lower) return
+        val cased = when {
+            rawWord.all { it.isUpperCase() } -> correctedLower.uppercase()
+            rawWord[0].isUpperCase() -> correctedLower.replaceFirstChar { it.uppercase() }
+            else -> correctedLower
+        }
+        val styledOut = if (currentFontMode == 0) cased else cased.map { transformChar(it) }.joinToString("")
+        ic.deleteSurroundingText(rawWord.length, 0)
+        ic.commitText(styledOut, 1)
+        lastAutoCorrectedFrom = rawWord
+        lastAutoCorrectedTo = styledOut + " "
     }
 
     private fun performDelete() {
