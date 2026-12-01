@@ -1,4 +1,3 @@
-
 name: Compilar APK Android
 on:
   push:
@@ -17,10 +16,10 @@ jobs:
           distribution: 'temurin'
       - name: Configurar Android SDK
         uses: android-actions/setup-android@v3
-      - name: Dar permisos a Gradle y compilar
+      - name: Generar Gradle Wrapper y compilar APK
         run: |
-          chmod +x gradlew || true
-          gradle wrapper
+          gradle wrapper --gradle-version 8.5
+          chmod +x gradlew
           ./gradlew assembleDebug
       - name: Subir APK generado
         uses: actions/upload-artifact@v4
