@@ -385,7 +385,7 @@ class CustomKeyboardService : InputMethodService() {
                             val isSel = (i == selectedIdx)
                             tv.setTextColor(Color.parseColor(if (isSel) palette.accentText else palette.textPrimary))
                             tv.background = GradientDrawable().apply {
-                                setColor(Color.parseColor(if (isSel) palette.accent else "transparent"))
+                                setColor(if (isSel) Color.parseColor(palette.accent) else Color.TRANSPARENT)
                                 cornerRadius = dp(8).toFloat()
                             }
                         }
@@ -426,7 +426,7 @@ class CustomKeyboardService : InputMethodService() {
             val tv = TextView(this).apply {
                 text = options[i]; textSize = 22f; gravity = Gravity.CENTER; setPadding(dp(12), dp(5), dp(12), dp(5))
                 setTextColor(Color.parseColor(if (i == 0) palette.accentText else palette.textPrimary))
-                background = GradientDrawable().apply { setColor(Color.parseColor(if (i == 0) palette.accent else "transparent")); cornerRadius = dp(8).toFloat() }
+                background = GradientDrawable().apply { setColor(background = GradientDrawable().apply { setColor(if (i == 0) Color.parseColor(palette.accent) else Color.TRANSPARENT); cornerRadius = dp(8).toFloat() }
             }
             listViews.add(tv)
             strip.addView(tv)
