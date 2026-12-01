@@ -1127,7 +1127,7 @@ class CustomKeyboardService : InputMethodService() {
     private fun playSound(type: Int) {
         if (!prefSoundEnabled || prefSoundVol <= 0f) return
         val now = SystemClock.uptimeMillis()
-        if (type == 0 && now - lastSoundTimeMs < 18L) return
+        if (type == 0 && now - lastSoundTimeMs < 12L) return
         lastSoundTimeMs = now
         val sid = when (type) {
             1 -> if (spaceSoundId != 0) spaceSoundId else clickSoundId
@@ -1137,7 +1137,8 @@ class CustomKeyboardService : InputMethodService() {
         if (sid != 0) {
             val vol = prefSoundVol
             val prio = when (type) { 2 -> 4; 1 -> 3; else -> 2 }
-            audioHandler.post { soundPool.play(sid, vol, vol, prio, 0, 1.0f) }
+            val pitch = if (type == 0) (0.98f + (now % 5) * 0.01f) else 1.0f
+            audioHandler.post { soundPool.play(sid, vol, vol, prio, 0, pitch) }
         }
     }
 
