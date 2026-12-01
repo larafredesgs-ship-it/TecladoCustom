@@ -154,7 +154,6 @@ class CustomKeyboardService : InputMethodService() {
         return frameWrapper
     }
 
-    // Contenedor multitáctil que captura cada dedo independiente al instante (ACTION_DOWN y ACTION_POINTER_DOWN)
     inner class MultiTouchRootLayout(context: Context) : LinearLayout(context) {
         private val activePointers = mutableMapOf<Int, KeyActionHandler>()
 
@@ -213,7 +212,6 @@ class CustomKeyboardService : InputMethodService() {
         fun onPointerMove(rawX: Float)
         fun onPointerUp(cancelled: Boolean)
     }
-
     private fun getActivePalette(): Triple<ThemePalette, Boolean, Int> {
         val prefs = getSharedPreferences("keyboard_prefs", Context.MODE_PRIVATE)
         val mode = prefs.getInt("theme_mode", 0)
@@ -278,9 +276,9 @@ class CustomKeyboardService : InputMethodService() {
         }
 
         val bottomRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(2), 0, 0) }
-        bottomRow.addView(createInstantKey(if (currentLayer == 0) "123" else "ABC", 1.3f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 15f, kHeight, keyAlpha, 1) {
+        bottomRow.addView(createInstantKey(if (currentLayer == 0) "123" else "ABC", 1.3f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 15f, kHeight, keyAlpha, 1, onDown = {
             currentLayer = if (currentLayer == 0) 1 else 0; renderKeyboard()
-        })
+        }))
 
         val globe = createInstantKey("🌐", 1.1f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 16f, kHeight, keyAlpha, 1, onDown = {
             try { (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker() } catch (_: Exception) {}
@@ -290,17 +288,17 @@ class CustomKeyboardService : InputMethodService() {
         bottomRow.addView(globe)
 
         val fontLabels = listOf("Aa", "𝐀𝐚", "𝒜𝒶", "𝙰𝚊")
-        bottomRow.addView(createInstantKey(fontLabels[currentFontMode], 1.1f, if (currentFontMode == 0) palette.bgAction else palette.accent, palette.bgKeyShadow, palette.bgActionPressed, if (currentFontMode == 0) palette.textPrimary else palette.accentText, 15f, kHeight, keyAlpha, 1) {
+        bottomRow.addView(createInstantKey(fontLabels[currentFontMode], 1.1f, if (currentFontMode == 0) palette.bgAction else palette.accent, palette.bgKeyShadow, palette.bgActionPressed, if (currentFontMode == 0) palette.textPrimary else palette.accentText, 15f, kHeight, keyAlpha, 1, onDown = {
             currentFontMode = (currentFontMode + 1) % 4; renderKeyboard()
-        })
+        }))
 
-        bottomRow.addView(createInstantKey("espacio", 4.5f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 15f, kHeight, keyAlpha, 1) {
+        bottomRow.addView(createInstantKey("espacio", 4.5f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 15f, kHeight, keyAlpha, 1, onDown = {
             overlayLayer.removeAllViews(); currentInputConnection?.commitText(" ", 1)
-        })
+        }))
 
-        bottomRow.addView(createInstantKey("intro", 2.0f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 15f, kHeight, keyAlpha, 1) {
+        bottomRow.addView(createInstantKey("intro", 2.0f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 15f, kHeight, keyAlpha, 1, onDown = {
             overlayLayer.removeAllViews(); sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
-        })
+        }))
         touchRoot.addView(bottomRow)
     }
 
@@ -312,9 +310,9 @@ class CustomKeyboardService : InputMethodService() {
         }
 
         val row3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val sBtn = createInstantKey(if (isShift) "⬆" else "⇧", 1.4f, if (isShift) palette.bgKey else palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, if (isShift) palette.accent else palette.textPrimary, 18f, kHeight, alphaPct, 1) {
+        val sBtn = createInstantKey(if (isShift) "⬆" else "⇧", 1.4f, if (isShift) palette.bgKey else palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, if (isShift) palette.accent else palette.textPrimary, 18f, kHeight, alphaPct, 1, onDown = {
             isShift = !isShift; updateShiftFast()
-        }
+        })
         shiftKeyView = sBtn
         row3.addView(sBtn)
 
@@ -354,7 +352,6 @@ class CustomKeyboardService : InputMethodService() {
                 view.isPressed = true
                 playSound(0)
 
-                // Escritura instantánea al tocar (cero espera a ACTION_UP)
                 val currentCh = if (isShift) baseCh.uppercaseChar() else baseCh
                 val styledCh = transformChar(currentCh)
                 currentInputConnection?.commitText(styledCh, 1)
@@ -401,7 +398,6 @@ class CustomKeyboardService : InputMethodService() {
                 handler.removeCallbacks(longPressTask)
                 if (popupActive) {
                     if (!cancelled && styledOptions.isNotEmpty()) {
-                        // Reemplaza la letra escrita en ACTION_DOWN por la alternativa seleccionada
                         currentInputConnection?.deleteSurroundingText(committedLen, 0)
                         currentInputConnection?.commitText(styledOptions[selectedIdx], 1)
                     }
@@ -428,15 +424,9 @@ class CustomKeyboardService : InputMethodService() {
         }
         for (i in options.indices) {
             val tv = TextView(this).apply {
-                text = options[i]
-                textSize = 22f
-                gravity = Gravity.CENTER
-                setPadding(dp(12), dp(5), dp(12), dp(5))
+                text = options[i]; textSize = 22f; gravity = Gravity.CENTER; setPadding(dp(12), dp(5), dp(12), dp(5))
                 setTextColor(Color.parseColor(if (i == 0) palette.accentText else palette.textPrimary))
-                background = GradientDrawable().apply {
-                    setColor(Color.parseColor(if (i == 0) palette.accent else "transparent"))
-                    cornerRadius = dp(8).toFloat()
-                }
+                background = GradientDrawable().apply { setColor(Color.parseColor(if (i == 0) palette.accent else "transparent")); cornerRadius = dp(8).toFloat() }
             }
             listViews.add(tv)
             strip.addView(tv)
@@ -457,20 +447,20 @@ class CustomKeyboardService : InputMethodService() {
         for (r in listOf(listOf("1","2","3","4","5","6","7","8","9","0"), listOf("-","/",":",";","(",")","$","&","@","\""))) {
             val rowLayout = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             for (sym in r) {
-                rowLayout.addView(createInstantKey(sym, 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 21f, kHeight, alphaPct, 0) {
+                rowLayout.addView(createInstantKey(sym, 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 21f, kHeight, alphaPct, 0, onDown = {
                     currentInputConnection?.commitText(sym, 1)
-                })
+                }))
             }
             touchRoot.addView(rowLayout)
         }
         val row3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        row3.addView(createInstantKey("#+=", 1.4f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 14f, kHeight, alphaPct, 1) {
+        row3.addView(createInstantKey("#+=", 1.4f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 14f, kHeight, alphaPct, 1, onDown = {
             currentLayer = 2; renderKeyboard()
-        })
+        }))
         for (sym in listOf(".",",","?","!","'","¿","¡")) {
-            row3.addView(createInstantKey(sym, 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 21f, kHeight, alphaPct, 0) {
+            row3.addView(createInstantKey(sym, 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 21f, kHeight, alphaPct, 0, onDown = {
                 currentInputConnection?.commitText(sym, 1)
-            })
+            }))
         }
         row3.addView(createBackspaceKey(palette, kHeight, alphaPct))
         touchRoot.addView(row3)
@@ -480,20 +470,20 @@ class CustomKeyboardService : InputMethodService() {
         for (r in listOf(listOf("[","]","{","}","#","%","^","*","+","="), listOf("_","\\","|","~","<",">","€","£","¥","•"))) {
             val rowLayout = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             for (sym in r) {
-                rowLayout.addView(createInstantKey(sym, 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 21f, kHeight, alphaPct, 0) {
+                rowLayout.addView(createInstantKey(sym, 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 21f, kHeight, alphaPct, 0, onDown = {
                     currentInputConnection?.commitText(sym, 1)
-                })
+                }))
             }
             touchRoot.addView(rowLayout)
         }
         val row3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        row3.addView(createInstantKey("123", 1.4f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 14f, kHeight, alphaPct, 1) {
+        row3.addView(createInstantKey("123", 1.4f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 14f, kHeight, alphaPct, 1, onDown = {
             currentLayer = 1; renderKeyboard()
-        })
+        }))
         for (sym in listOf(".",",","?","!","'","°","√")) {
-            row3.addView(createInstantKey(sym, 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 21f, kHeight, alphaPct, 0) {
+            row3.addView(createInstantKey(sym, 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 21f, kHeight, alphaPct, 0, onDown = {
                 currentInputConnection?.commitText(sym, 1)
-            })
+            }))
         }
         row3.addView(createBackspaceKey(palette, kHeight, alphaPct))
         touchRoot.addView(row3)
