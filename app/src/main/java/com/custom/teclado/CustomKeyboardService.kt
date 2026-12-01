@@ -180,6 +180,13 @@ class CustomKeyboardService : InputMethodService() {
     inner class MultiTouchRootLayout(context: Context) : LinearLayout(context) {
         private val activePointers = mutableMapOf<Int, KeyActionHandler>()
         override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+            if (overlayLayer.childCount > 0 && ev.actionMasked == MotionEvent.ACTION_DOWN) {
+                val hitOverlay = findKeyAt(overlayLayer, ev.getX(0), ev.getY(0))
+                if (hitOverlay != null) {
+                    (hitOverlay.tag as? KeyActionHandler)?.onPointerDown(hitOverlay, ev.getRawX(0))
+                    return true
+                }
+            }
             if ((currentLayer == 3 || currentLayer == 4) && ev.actionMasked == MotionEvent.ACTION_DOWN) {
                 if (findKeyAt(this, ev.getX(0), ev.getY(0)) == null) return false
             }
@@ -296,7 +303,9 @@ class CustomKeyboardService : InputMethodService() {
             4 -> { renderClipboardPanel(palette, kHeight, keyAlpha); return }
         }
         val bottomRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(2), 0, 0) }
-        bottomRow.addView(createInstantKey(if (currentLayer == 0) "123" else "ABC", 1.6f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 15f, kHeight, keyAlpha, 1, onDown = { currentLayer = if (currentLayer == 0) 1 else 0; renderKeyboard() }))
+        bottomRow.addView(createInstantKey(if (currentLayer == 0) "?123" else "ABC", 1.35f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 14f, kHeight, keyAlpha, 1, onDown = {
+            overlayLayer.removeAllViews(); currentLayer = if (currentLayer == 0) 1 else 0; renderKeyboard()
+        }))
         val fontLabels = listOf(
             "Aa",
             String(Character.toChars(0x1D400)) + String(Character.toChars(0x1D41A)),
@@ -308,11 +317,84 @@ class CustomKeyboardService : InputMethodService() {
             String(Character.toChars(0x1D608)) + String(Character.toChars(0x1D622)),
             "\u24B6\u24D0"
         )
-        bottomRow.addView(createInstantKey(fontLabels[currentFontMode], 1.4f, if (currentFontMode == 0) palette.bgAction else palette.accent, palette.bgKeyShadow, palette.bgActionPressed, if (currentFontMode == 0) palette.textPrimary else palette.accentText, 14f, kHeight, keyAlpha, 1, onDown = { currentFontMode = (currentFontMode + 1) % 9; renderKeyboard() }))
+        lateinit var fontBtn: TextView
+        fontBtn = createInstantKey(fontLabels[currentFontMode], 1.15f, if (currentFontMode == 0) palette.bgAction else palette.accent, palette.bgKeyShadow, palette.bgActionPressed, if (currentFontMode == 0) palette.textPrimary else palette.accentText, 14f, kHeight, keyAlpha, 1, onDown = {
+            showFontMenuOverlay(fontBtn, fontLabels, palette, isDark)
+        })
+        bottomRow.addView(fontBtn)
+        val leftPunct = if (currentLayer == 2) "<" else ","
+        bottomRow.addView(createInstantKey(leftPunct, 0.95f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 18f, kHeight, keyAlpha, 0, onDown = {
+            overlayLayer.removeAllViews(); currentInputConnection?.commitText(leftPunct, 1)
+        }))
         bottomRow.addView(createGestureSpaceKey(palette, kHeight, keyAlpha))
-        bottomRow.addView(createInstantKey("intro", 2.0f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 15f, kHeight, keyAlpha, 1, onDown = { overlayLayer.removeAllViews(); sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER) }))
+        val rightPunct = if (currentLayer == 2) ">" else "."
+        bottomRow.addView(createInstantKey(rightPunct, 0.95f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 18f, kHeight, keyAlpha, 0, onDown = {
+            overlayLayer.removeAllViews(); currentInputConnection?.commitText(rightPunct, 1)
+        }))
+        bottomRow.addView(createInstantKey("intro", 1.75f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 14f, kHeight, keyAlpha, 1, onDown = {
+            overlayLayer.removeAllViews(); sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
+        }))
         touchRoot.addView(bottomRow)
     }
+
+    private fun showFontMenuOverlay(anchor: View, labels: List<String>, palette: ThemePalette, isDark: Boolean) {
+        if (overlayLayer.childCount > 0) {
+            overlayLayer.removeAllViews()
+            return
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            elevation = dp(10).toFloat()
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor(if (isDark) "#2C2C2E" else "#FFFFFF"))
+                cornerRadius = dp(14).toFloat()
+                setStroke(dp(1), Color.parseColor(if (isDark) "#545458" else "#C7C7CC"))
+            }
+        }
+        for (rowIdx in labels.indices step 3) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (c in 0 until 3) {
+                val idx = rowIdx + c
+                if (idx < labels.size) {
+                    val isSel = (idx == currentFontMode)
+                    val item = TextView(this).apply {
+                        text = labels[idx]
+                        textSize = 17f
+                        gravity = Gravity.CENTER
+                        setPadding(dp(14), dp(8), dp(14), dp(8))
+                        setTextColor(Color.parseColor(if (isSel) palette.accentText else palette.textPrimary))
+                        background = GradientDrawable().apply {
+                            setColor(if (isSel) Color.parseColor(palette.accent) else Color.parseColor(if (isDark) "#3A3A3C" else "#F2F2F7"))
+                            cornerRadius = dp(9).toFloat()
+                        }
+                        layoutParams = LinearLayout.LayoutParams(dp(64), dp(40)).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) }
+                    }
+                    item.tag = object : KeyActionHandler {
+                        override fun onPointerDown(view: View, rawX: Float) {
+                            playSound(1)
+                            currentFontMode = idx
+                            overlayLayer.removeAllViews()
+                            renderKeyboard()
+                        }
+                        override fun onPointerMove(rawX: Float) {}
+                        override fun onPointerUp(cancelled: Boolean) {}
+                    }
+                    row.addView(item)
+                }
+            }
+            box.addView(row)
+        }
+        box.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+        val totalW = touchRoot.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+        val rowView = anchor.parent as? View
+        val leftX = (anchor.left + (anchor.width - box.measuredWidth) / 2).coerceIn(dp(6), (totalW - box.measuredWidth - dp(6)).coerceAtLeast(dp(6)))
+        val topY = ((rowView?.top ?: 0) - box.measuredHeight - dp(4)).coerceAtLeast(dp(4))
+        overlayLayer.addView(box, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT).apply {
+            leftMargin = leftX; topMargin = topY
+        })
+    }
+
     private fun createGestureSpaceKey(palette: ThemePalette, kHeight: Int, alphaPct: Int): TextView {
         val tv = buildBaseTextView("espacio", 4.5f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 15f, kHeight, alphaPct)
         val handler = mainHandler
@@ -503,27 +585,70 @@ class CustomKeyboardService : InputMethodService() {
         return listViews
     }
     private fun renderNumbers(palette: ThemePalette, kHeight: Int, alphaPct: Int) {
-        for (r in listOf(listOf("1","2","3","4","5","6","7","8","9","0"), listOf("-","/",":",";","(",")","$","&","@","\""))) {
-            val rowLayout = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            for (sym in r) { val disp = transformChar(sym[0]); rowLayout.addView(createInstantKey(disp, 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 21f, kHeight, alphaPct, 0, onDown = { currentInputConnection?.commitText(transformChar(sym[0]), 1) })) }
-            touchRoot.addView(rowLayout)
+        val r1 = listOf("1","2","3","4","5","6","7","8","9","0")
+        val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for (sym in r1) {
+            val disp = transformChar(sym[0])
+            row1.addView(createInstantKey(disp, 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 21f, kHeight, alphaPct, 0, onDown = {
+                overlayLayer.removeAllViews(); currentInputConnection?.commitText(transformChar(sym[0]), 1)
+            }))
         }
+        touchRoot.addView(row1)
+
+        val r2 = listOf("@","#","$","_","&","-","+","(",")","/")
+        val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for (sym in r2) {
+            row2.addView(createInstantKey(sym, 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 21f, kHeight, alphaPct, 0, onDown = {
+                overlayLayer.removeAllViews(); currentInputConnection?.commitText(sym, 1)
+            }))
+        }
+        touchRoot.addView(row2)
+
         val row3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        row3.addView(createInstantKey("#+=", 1.4f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 14f, kHeight, alphaPct, 1, onDown = { currentLayer = 2; renderKeyboard() }))
-        for (sym in listOf(".",",","?","!","'","¿","¡")) row3.addView(createInstantKey(sym, 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 21f, kHeight, alphaPct, 0, onDown = { currentInputConnection?.commitText(sym, 1) }))
-        row3.addView(createBackspaceKey(palette, kHeight, alphaPct)); touchRoot.addView(row3)
+        row3.addView(createInstantKey("=\\<", 1.4f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 14f, kHeight, alphaPct, 1, onDown = {
+            overlayLayer.removeAllViews(); currentLayer = 2; renderKeyboard()
+        }))
+        for (sym in listOf("*","\"","'",":",";","!","?")) {
+            row3.addView(createInstantKey(sym, 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 21f, kHeight, alphaPct, 0, onDown = {
+                overlayLayer.removeAllViews(); currentInputConnection?.commitText(sym, 1)
+            }))
+        }
+        row3.addView(createBackspaceKey(palette, kHeight, alphaPct))
+        touchRoot.addView(row3)
     }
+
     private fun renderSymbols(palette: ThemePalette, kHeight: Int, alphaPct: Int) {
-        for (r in listOf(listOf("[","]","{","}","#","%","^","*","+","="), listOf("_","\\","|","~","<",">","€","£","¥","•"))) {
-            val rowLayout = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            for (sym in r) { val disp = transformChar(sym[0]); rowLayout.addView(createInstantKey(disp, 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 21f, kHeight, alphaPct, 0, onDown = { currentInputConnection?.commitText(transformChar(sym[0]), 1) })) }
-            touchRoot.addView(rowLayout)
+        val r1 = listOf("~","`","|","\u2022","\u221A","\u03C0","\u00F7","\u00D7","\u00A7","\u0394")
+        val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for (sym in r1) {
+            row1.addView(createInstantKey(sym, 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 20f, kHeight, alphaPct, 0, onDown = {
+                overlayLayer.removeAllViews(); currentInputConnection?.commitText(sym, 1)
+            }))
         }
+        touchRoot.addView(row1)
+
+        val r2 = listOf("\u00A3","\u00A2","\u20AC","\u00A5","^","\u00B0","=","{","}","\\")
+        val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for (sym in r2) {
+            row2.addView(createInstantKey(sym, 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 20f, kHeight, alphaPct, 0, onDown = {
+                overlayLayer.removeAllViews(); currentInputConnection?.commitText(sym, 1)
+            }))
+        }
+        touchRoot.addView(row2)
+
         val row3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        row3.addView(createInstantKey("123", 1.4f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 14f, kHeight, alphaPct, 1, onDown = { currentLayer = 1; renderKeyboard() }))
-        for (sym in listOf(".",",","?","!","'","°","√")) row3.addView(createInstantKey(sym, 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 21f, kHeight, alphaPct, 0, onDown = { currentInputConnection?.commitText(sym, 1) }))
-        row3.addView(createBackspaceKey(palette, kHeight, alphaPct)); touchRoot.addView(row3)
+        row3.addView(createInstantKey("?123", 1.4f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 14f, kHeight, alphaPct, 1, onDown = {
+            overlayLayer.removeAllViews(); currentLayer = 1; renderKeyboard()
+        }))
+        for (sym in listOf("%","\u00A9","\u00AE","\u2122","\u2713","[","]")) {
+            row3.addView(createInstantKey(sym, 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 20f, kHeight, alphaPct, 0, onDown = {
+                overlayLayer.removeAllViews(); currentInputConnection?.commitText(sym, 1)
+            }))
+        }
+        row3.addView(createBackspaceKey(palette, kHeight, alphaPct))
+        touchRoot.addView(row3)
     }
+
     private fun createBackspaceKey(palette: ThemePalette, kHeight: Int, alphaPct: Int): TextView {
         val tv = buildBaseTextView("\u232B", 1.4f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 18f, kHeight, alphaPct)
         val handler = mainHandler
