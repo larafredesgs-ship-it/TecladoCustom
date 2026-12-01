@@ -27,15 +27,12 @@ class SettingsActivity : AppCompatActivity() {
         supportActionBar?.hide()
         val prefs = getSharedPreferences("keyboard_prefs", Context.MODE_PRIVATE)
 
-        val scroll = ScrollView(this).apply {
-            setBackgroundColor(Color.parseColor("#F4F6F9"))
-        }
+        val scroll = ScrollView(this).apply { setBackgroundColor(Color.parseColor("#F4F6F9")) }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(24), dp(16), dp(32))
         }
 
-        // Encabezado moderno
         root.addView(TextView(this).apply {
             text = "Teclado Custom"
             textSize = 26f
@@ -43,7 +40,7 @@ class SettingsActivity : AppCompatActivity() {
             setTextColor(Color.parseColor("#1A1C1E"))
         })
         root.addView(TextView(this).apply {
-            text = "Personalización, temas y sonido estilo iOS"
+            text = "Personalización, formas, temas y sonido estilo iOS"
             textSize = 14f
             setTextColor(Color.parseColor("#5F6368"))
             setPadding(0, dp(2), 0, dp(18))
@@ -125,9 +122,36 @@ class SettingsActivity : AppCompatActivity() {
         })
         root.addView(card2)
 
-        // Tarjeta 3: Sonido estilo iPhone
+        // Tarjeta 3: Forma de las teclas
+        val cardShape = createCard()
+        cardShape.addView(cardTitle("3. Forma de las teclas"))
+        val shapeGroup = RadioGroup(this)
+        val shapes = listOf(
+            "Estándar (Gboard)",
+            "Cuadradas",
+            "Ovaladas (Cápsula)",
+            "Redondas"
+        )
+        val savedShape = prefs.getInt("key_shape", 0)
+        shapes.forEachIndexed { index, label ->
+            shapeGroup.addView(RadioButton(this).apply {
+                text = label
+                textSize = 15f
+                setTextColor(Color.parseColor("#202124"))
+                setPadding(dp(6), dp(8), 0, dp(8))
+                id = 300 + index
+                isChecked = (savedShape == index)
+            })
+        }
+        shapeGroup.setOnCheckedChangeListener { _, checkedId ->
+            prefs.edit().putInt("key_shape", checkedId - 300).apply()
+        }
+        cardShape.addView(shapeGroup)
+        root.addView(cardShape)
+
+        // Tarjeta 4: Sonido estilo iPhone
         val card3 = createCard()
-        card3.addView(cardTitle("3. Sonido de teclas"))
+        card3.addView(cardTitle("4. Sonido de teclas"))
         card3.addView(Switch(this).apply {
             text = "Sonido al escribir"
             textSize = 15f
@@ -179,9 +203,9 @@ class SettingsActivity : AppCompatActivity() {
         })
         root.addView(card3)
 
-        // Tarjeta 4: Corrección y tamaño
+        // Tarjeta 5: Corrección y altura
         val card4 = createCard()
-        card4.addView(cardTitle("4. Corrección y altura"))
+        card4.addView(cardTitle("5. Corrección y altura"))
         card4.addView(Switch(this).apply {
             text = "Barra de sugerencias ortográficas"
             textSize = 15f

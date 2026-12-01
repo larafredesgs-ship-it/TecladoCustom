@@ -156,6 +156,17 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         return Color.argb(alpha, Color.red(baseColor), Color.green(baseColor), Color.blue(baseColor))
     }
 
+    private fun getKeyCornerRadiusPx(): Float {
+        val prefs = getSharedPreferences("keyboard_prefs", Context.MODE_PRIVATE)
+        val dpVal = when (prefs.getInt("key_shape", 0)) {
+            1 -> 1
+            2 -> 16
+            3 -> 50
+            else -> 6
+        }
+        return dp(dpVal).toFloat()
+    }
+
     private fun getKeyHeightDp(): Int {
         val prefs = getSharedPreferences("keyboard_prefs", Context.MODE_PRIVATE)
         return when (prefs.getInt("key_height", 1)) {
@@ -530,8 +541,8 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         label: String, weight: Float, bgHex: String, pressedHex: String, textColorHex: String,
         textSizeSp: Float = 18f, heightDp: Int = 44, alphaPct: Int = 100, onClick: () -> Unit
     ): Button {
-        val normalDrawable = GradientDrawable().apply { setColor(applyAlphaToHex(bgHex, alphaPct)); cornerRadius = dp(6).toFloat() }
-        val pressedDrawable = GradientDrawable().apply { setColor(applyAlphaToHex(pressedHex, alphaPct)); cornerRadius = dp(6).toFloat() }
+        val normalDrawable = GradientDrawable().apply { setColor(applyAlphaToHex(bgHex, alphaPct)); cornerRadius = getKeyCornerRadiusPx() }
+        val pressedDrawable = GradientDrawable().apply { setColor(applyAlphaToHex(pressedHex, alphaPct)); cornerRadius = getKeyCornerRadiusPx() }
         val states = StateListDrawable().apply { addState(intArrayOf(android.R.attr.state_pressed), pressedDrawable); addState(intArrayOf(), normalDrawable) }
         return Button(this).apply {
             text = label; isAllCaps = false; textSize = textSizeSp; setTextColor(Color.parseColor(textColorHex))
