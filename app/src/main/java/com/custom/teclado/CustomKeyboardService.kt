@@ -1437,26 +1437,60 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         return edits == 1
     }
 
+    private val quickTyposMap = mapOf(
+        "hol" to "hola", "hla" to "hola", "hoal" to "hola",
+        "qie" to "que", "qe" to "que", "q" to "que",
+        "porq" to "porque", "xq" to "porque", "pq" to "porque",
+        "tmb" to "también", "tambien" to "también",
+        "buens" to "buenas", "wenas" to "buenas",
+        "grasias" to "gracias", "grcias" to "gracias",
+        "haci" to "así", "asi" to "así", "aki" to "aquí", "aqui" to "aquí",
+        "ahi" to "ahí", "alla" to "allá", "aya" to "allá",
+        "intante" to "instante", "exquisites" to "exquisitez",
+        "enserio" to "en serio", "osea" to "o sea", "aver" to "a ver",
+        "estoi" to "estoy", "soi" to "soy", "voi" to "voy", "doi" to "doy",
+        "acer" to "hacer", "hise" to "hice", "iso" to "hizo",
+        "vien" to "bien", "vueno" to "bueno", "vuena" to "buena",
+        "kiero" to "quiero", "kieres" to "quieres", "kiere" to "quiere",
+        "kuando" to "cuando", "komo" to "como", "kosa" to "cosa",
+        "despues" to "después", "ademas" to "además", "atras" to "atrás",
+        "facil" to "fácil", "dificil" to "difícil", "rapido" to "rápido",
+        "ultimo" to "último", "unico" to "único", "numero" to "número",
+        "telefono" to "teléfono", "pagina" to "página", "musica" to "música",
+        "codigo" to "código", "cancion" to "canción", "corazon" to "corazón",
+        "razon" to "razón", "perdon" to "perdón", "accion" to "acción",
+        "funcion" to "función", "opcion" to "opción", "atencion" to "atención"
+    )
+
+    private val invalidShortNoise = setOf("hol", "hla", "qie", "porq", "tmb", "wenas", "grasias", "haci", "estoi", "soi", "voi")
+
     private fun findBestGboardCorrection(rawLower: String): String? {
         if (rawLower.length < 2) return null
         if (ignoredAutoWords.contains(rawLower) || (learnedWordsCount[rawLower] ?: 0) >= 2) return null
+
+        // 1. Correcciones rapidas garantizadas (hol -> hola, qie -> que, etc.)
+        quickTyposMap[rawLower]?.let { return it }
+
+        // 2. Sugerencia del SpellChecker nativo del sistema Android
         systemSpellCache[rawLower]?.let { sysCand ->
             if (sysCand != rawLower) return sysCand
         }
-        ensureDictionaryLoaded()
-        if (dictWordsList.isEmpty() || dictRank.containsKey(rawLower)) return null
 
-        // 1. Coincidencia exacta sin tilde (ej. "cancion" -> "canción", "esta" -> no toca si existe sin tilde)
+        // 3. Diccionario de frecuencia en espanol (12.000 palabras)
+        ensureDictionaryLoaded()
+        if (dictWordsList.isEmpty()) return null
+        if (!invalidShortNoise.contains(rawLower) && dictRank.containsKey(rawLower)) return null
+
         val plain = stripAccents(rawLower)
         var bestWord: String? = null
         var bestRank = Int.MAX_VALUE
 
-        // Buscar solo dentro de las 6000 palabras mas frecuentes para velocidad instantanea (<1ms)
-        val limit = minOf(dictWordsList.size, 6000)
+        val limit = minOf(dictWordsList.size, 8000)
         for (i in 0 until limit) {
             val cand = dictWordsList[i]
+            if (invalidShortNoise.contains(cand)) continue
             if (kotlin.math.abs(cand.length - rawLower.length) > 1) continue
-            if (stripAccents(cand) == plain) {
+            if (stripAccents(cand) == plain && cand != rawLower) {
                 return cand
             }
             if (rawLower.length >= 3 && isEditDistanceOne(rawLower, cand)) {
@@ -1476,7 +1510,7 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         var start = before.length - 1
         while (start > 0 && before[start - 1].isLetter()) start--
         val rawWord = before.substring(start)
-        if (rawWord.length < 3) return
+        if (rawWord.length < 2) return
         val lower = rawWord.lowercase()
         val correctedLower = autoAccentMap[lower] ?: findBestGboardCorrection(lower) ?: when {
             lower.endsWith("cion") && lower.length >= 5 -> lower.dropLast(4) + "ción"
