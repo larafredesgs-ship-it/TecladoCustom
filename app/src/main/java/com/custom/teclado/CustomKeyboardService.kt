@@ -15,6 +15,7 @@ import android.inputmethodservice.InputMethodService
 import android.media.AudioAttributes
 import android.media.SoundPool
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import android.view.Gravity
 import android.view.KeyEvent
@@ -35,7 +36,9 @@ class CustomKeyboardService : InputMethodService() {
     private lateinit var frameWrapper: FrameLayout; private lateinit var touchRoot: MultiTouchRootLayout; private lateinit var overlayLayer: FrameLayout
     private val letterKeys = mutableListOf<Pair<TextView, Char>>()
     private var shiftKeyView: TextView? = null
-    private var prefSoundEnabled = true; private var prefSoundVol = 0.85f; private var cachedRadiusPx = 15f; private var cachedKeyHeightDp = 46; private var cachedThemeMode = 0; private var cachedKeyAlpha = 85; private var cachedNeonBorder = false; private var cachedCustomBg = "#121212"; private var cachedCustomKey = "#262626"; private var cachedCustomAccent = "#00E5FF"; private val mainHandler = Handler(Looper.getMainLooper())
+    private var prefSoundEnabled = true; private var prefSoundVol = 0.85f; private var cachedRadiusPx = 15f; private var cachedKeyHeightDp = 46; private var cachedThemeMode = 0; private var cachedKeyAlpha = 85; private var cachedNeonBorder = false; private var cachedCustomBg = "#121212"; private var cachedCustomKey = "#262626"; private var cachedCustomAccent = "#00E5FF"; private val mainHandler = Handler(Looper.getMainLooper()); private val tmpLoc = IntArray(2)
+    private val audioThread = HandlerThread("KeyAudioThread", android.os.Process.THREAD_PRIORITY_AUDIO).apply { start() }
+    private val audioHandler by lazy { Handler(audioThread.looper) }
     private var activePalette: ThemePalette? = null; private var cachedBgDrawable: BitmapDrawable? = null; private var cachedBgTime = -1L
     private val clipboardHistory = mutableListOf<String>(); private val pinnedClips = mutableSetOf<String>()
     private var clipListener: ClipboardManager.OnPrimaryClipChangedListener? = null
@@ -557,10 +560,10 @@ class CustomKeyboardService : InputMethodService() {
             }
             override fun onPointerMove(rawX: Float) {
                 if (popupActive && pillViews.isNotEmpty()) {
-                    var newIdx = selectedIdx; val loc = IntArray(2)
+                    var newIdx = selectedIdx
                     for (i in pillViews.indices) { pillViews[i].getLocationOnScreen(loc); if (rawX >= loc[0] && rawX <= loc[0] + pillViews[i].width) { newIdx = i; break } }
-                    val firstLoc = IntArray(2).also { pillViews.first().getLocationOnScreen(it) }
-                    val lastLoc = IntArray(2).also { pillViews.last().getLocationOnScreen(it) }
+                    val firstLoc = tmpLoc.also { pillViews.first().getLocationOnScreen(it) }
+                    val lastLoc = tmpLoc.also { pillViews.last().getLocationOnScreen(it) }
                     if (rawX < firstLoc[0]) newIdx = 0
                     if (rawX > lastLoc[0] + pillViews.last().width) newIdx = pillViews.size - 1
                     if (newIdx != selectedIdx) {
@@ -708,14 +711,23 @@ class CustomKeyboardService : InputMethodService() {
         return tv
     }
     private fun buildBaseTextView(label: CharSequence, weight: Float, bgHex: String, shadowHex: String, pressedHex: String, textColorHex: String, textSizeSp: Float, heightDp: Int, alphaPct: Int): TextView {
-        val shadow = GradientDrawable().apply { setColor(applyAlpha(shadowHex, alphaPct)); cornerRadius = cachedRadiusPx }
-        val topNorm = GradientDrawable().apply { setColor(applyAlpha(bgHex, alphaPct)); cornerRadius = cachedRadiusPx; if (cachedNeonBorder) activePalette?.let { setStroke(dp(1), Color.parseColor(it.accent)) } }
-        val normLayer = LayerDrawable(arrayOf(shadow, topNorm)).apply { setLayerInset(1, 0, 0, 0, dp(1)) }
-        val topPress = GradientDrawable().apply { setColor(applyAlpha(pressedHex, alphaPct)); cornerRadius = cachedRadiusPx }
-        val pressLayer = LayerDrawable(arrayOf(shadow, topPress)).apply { setLayerInset(1, 0, dp(1), 0, 0) }
-        val states = StateListDrawable().apply { addState(intArrayOf(android.R.attr.state_pressed), pressLayer); addState(intArrayOf(), normLayer) }
+        val normColor = applyAlpha(bgHex, alphaPct)
+        val pressColor = applyAlpha(pressedHex, alphaPct)
+        val strokeColor = if (cachedNeonBorder) activePalette?.let { Color.parseColor(it.accent) } ?: 0 else 0
+        val gd = object : GradientDrawable() {
+            override fun onStateChange(stateSet: IntArray): Boolean {
+                val pressed = stateSet.contains(android.R.attr.state_pressed)
+                setColor(if (pressed) pressColor else normColor)
+                return super.onStateChange(stateSet)
+            }
+            override fun isStateful(): Boolean = true
+        }.apply {
+            setColor(normColor)
+            cornerRadius = cachedRadiusPx
+            if (strokeColor != 0) setStroke(dp(1), strokeColor)
+        }
         return TextView(this).apply {
-            text = label; textSize = textSizeSp; typeface = Typeface.SANS_SERIF; setTextColor(Color.parseColor(textColorHex)); background = states; gravity = Gravity.CENTER; includeFontPadding = false; isSoundEffectsEnabled = false; setPadding(0, 0, 0, 0)
+            text = label; textSize = textSizeSp; typeface = Typeface.SANS_SERIF; setTextColor(Color.parseColor(textColorHex)); background = gd; gravity = Gravity.CENTER; includeFontPadding = false; isSoundEffectsEnabled = false; setPadding(0, 0, 0, 0)
             layoutParams = LinearLayout.LayoutParams(0, dp(heightDp), weight).apply { setMargins(dp(2), dp(4), dp(2), dp(4)) }
         }
     }
@@ -723,7 +735,10 @@ class CustomKeyboardService : InputMethodService() {
     private fun playSound(type: Int) {
         if (!prefSoundEnabled || prefSoundVol <= 0f) return
         val sid = when (type) { 1 -> if (spaceSoundId != 0) spaceSoundId else clickSoundId; 2 -> if (deleteSoundId != 0) deleteSoundId else clickSoundId; else -> clickSoundId }
-        if (sid != 0) soundPool.play(sid, prefSoundVol, prefSoundVol, 1, 0, 1f)
+        if (sid != 0) {
+            val vol = prefSoundVol
+            audioHandler.post { soundPool.play(sid, vol, vol, 1, 0, 1f) }
+        }
     }
     private fun transformChar(c: Char): String = when (currentFontMode) {
         1 -> boldMap[c] ?: c.toString()
@@ -736,5 +751,5 @@ class CustomKeyboardService : InputMethodService() {
         8 -> circledMap[c] ?: c.toString()
         else -> c.toString()
     }
-    override fun onDestroy() { (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)?.let { cm -> clipListener?.let { cm.removePrimaryClipChangedListener(it) } }; soundPool.release(); super.onDestroy() }
+    override fun onDestroy() { (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)?.let { cm -> clipListener?.let { cm.removePrimaryClipChangedListener(it) } }; audioThread.quitSafely(); soundPool.release(); super.onDestroy() }
 }
