@@ -46,6 +46,17 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
     private val currentWord = StringBuilder()
     private var topAutoSuggestion: String? = null
 
+    // Caché en memoria para cero latencia al escribir
+    private var prefSoundEnabled = true
+    private var prefSoundVol = 0.85f
+    private var prefVibrateEnabled = true
+    private var prefVibrateMs = 18L
+    private var prefAutoCorrect = true
+    private var cachedVibrator: Vibrator? = null
+    private val letterButtons = mutableListOf<Pair<Button, Char>>()
+    private var shiftButtonRef: Button? = null
+    private var activePaletteCache: ThemePalette? = null
+
     data class ThemePalette(
         val bgRoot: String, val bgKey: String, val bgKeyShadow: String, val bgKeyPressed: String,
         val bgAction: String, val bgActionPressed: String,
@@ -89,18 +100,34 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         "." to listOf("…",".",","), "\"" to listOf("«","»","“","”"), "'" to listOf("‘","’","`"),
         "$" to listOf("€","£","¥","¢"), "%" to listOf("‰","%"), "=" to listOf("≠","≈","±")
     )
+
     override fun onCreate() {
         super.onCreate()
         val attrs = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build()
-        soundPool = SoundPool.Builder().setMaxStreams(6).setAudioAttributes(attrs).build()
+        soundPool = SoundPool.Builder().setMaxStreams(8).setAudioAttributes(attrs).build()
+        cachedVibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
+        } else {
+            @Suppress("DEPRECATION") (getSystemService(Context.VIBRATOR_SERVICE) as Vibrator)
+        }
+        refreshPrefsCache()
         reloadSoundIfNeeded()
         val tsm = getSystemService(Context.TEXT_SERVICES_MANAGER_SERVICE) as? TextServicesManager
         spellSession = tsm?.newSpellCheckerSession(null, Locale.getDefault(), this, true)
         popupText = TextView(this).apply { textSize = 26f; gravity = Gravity.CENTER; setPadding(dp(15), dp(8), dp(15), dp(10)) }
         keyPopup = PopupWindow(popupText, LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { isTouchable = false }
+    }
+
+    private fun refreshPrefsCache() {
+        val prefs = getSharedPreferences("keyboard_prefs", Context.MODE_PRIVATE)
+        prefSoundEnabled = prefs.getBoolean("sound_enabled", true)
+        prefSoundVol = prefs.getInt("sound_volume", 85) / 100f
+        prefVibrateEnabled = prefs.getBoolean("vibrate_enabled", true)
+        prefVibrateMs = prefs.getInt("vibrate_strength", 18).coerceAtLeast(5).toLong()
+        prefAutoCorrect = prefs.getBoolean("auto_correct_space", true)
     }
 
     private fun reloadSoundIfNeeded() {
@@ -118,7 +145,9 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
-        currentWord.clear(); topAutoSuggestion = null; reloadSoundIfNeeded()
+        currentWord.clear(); topAutoSuggestion = null
+        refreshPrefsCache()
+        reloadSoundIfNeeded()
         if (::rootContainer.isInitialized) renderKeyboard()
     }
 
@@ -127,7 +156,6 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         renderKeyboard()
         return rootContainer
     }
-
     private fun getActivePalette(): Triple<ThemePalette, Boolean, Int> {
         val prefs = getSharedPreferences("keyboard_prefs", Context.MODE_PRIVATE)
         val mode = prefs.getInt("theme_mode", 0)
@@ -161,10 +189,22 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         1 -> 1; 2 -> 16; 3 -> 50; else -> 5
     }).toFloat()
 
+    private fun updateShiftLabelsOnly() {
+        val palette = activePaletteCache ?: return
+        letterButtons.forEach { (btn, baseCh) ->
+            val ch = if (isShift) baseCh.uppercaseChar() else baseCh
+            btn.text = transformChar(ch)
+        }
+        shiftButtonRef?.text = if (isShift) "⬆" else "⇧"
+        shiftButtonRef?.setTextColor(Color.parseColor(if (isShift) palette.accent else palette.textPrimary))
+    }
+
     private fun renderKeyboard() {
         rootContainer.removeAllViews()
+        letterButtons.clear()
         val prefs = getSharedPreferences("keyboard_prefs", Context.MODE_PRIVATE)
         val (palette, isDark, keyAlpha) = getActivePalette()
+        activePaletteCache = palette
         val bgFile = File(filesDir, "custom_bg.jpg")
         if (prefs.getInt("theme_mode", 0) == 6 && bgFile.exists()) {
             val bmp = BitmapFactory.decodeFile(bgFile.absolutePath)
@@ -204,79 +244,165 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         })
         rootContainer.addView(bottomRow)
     }
+
     private fun renderLettersLayer(palette: ThemePalette, kHeight: Int, isDark: Boolean, alphaPct: Int) {
         for (row in listOf("qwertyuiop", "asdfghjklñ")) {
             val rowLayout = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             for (ch in row) {
                 val displayChar = if (isShift) ch.uppercaseChar() else ch
-                val styled = transformChar(displayChar)
-                val btn = createIosButton(styled, 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 21f, kHeight, alphaPct) {}
-                attachLetterTouch(btn, displayChar, styled, isDark, palette)
+                val btn = createIosButton(transformChar(displayChar), 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 21f, kHeight, alphaPct) {}
+                letterButtons.add(Pair(btn, ch))
+                attachLetterTouch(btn, ch, isDark, palette)
                 rowLayout.addView(btn)
             }
             rootContainer.addView(rowLayout)
         }
         val row3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        row3.addView(createIosButton(if (isShift) "⬆" else "⇧", 1.35f, if (isShift) palette.bgKey else palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, if (isShift) palette.accent else palette.textPrimary, 18f, kHeight, alphaPct) {
-            triggerFeedback(); isShift = !isShift; renderKeyboard()
-        })
+        val shiftBtn = createIosButton(if (isShift) "⬆" else "⇧", 1.35f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, if (isShift) palette.accent else palette.textPrimary, 18f, kHeight, alphaPct) {
+            triggerFeedback(); isShift = !isShift; updateShiftLabelsOnly()
+        }
+        shiftButtonRef = shiftBtn
+        row3.addView(shiftBtn)
+
         for (ch in "zxcvbnm") {
             val displayChar = if (isShift) ch.uppercaseChar() else ch
-            val styled = transformChar(displayChar)
-            val btn = createIosButton(styled, 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 21f, kHeight, alphaPct) {}
-            attachLetterTouch(btn, displayChar, styled, isDark, palette)
+            val btn = createIosButton(transformChar(displayChar), 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 21f, kHeight, alphaPct) {}
+            letterButtons.add(Pair(btn, ch))
+            attachLetterTouch(btn, ch, isDark, palette)
             row3.addView(btn)
         }
         row3.addView(createBackspaceButton(palette, kHeight, alphaPct))
         rootContainer.addView(row3)
     }
 
-    private fun attachLetterTouch(btn: Button, rawChar: Char, styledChar: String, dark: Boolean, palette: ThemePalette) {
+    private fun attachLetterTouch(btn: Button, baseCh: Char, dark: Boolean, palette: ThemePalette) {
         val handler = Handler(Looper.getMainLooper())
         var altMenuOpened = false
-        val alternatives = altCharsMap[rawChar]
+        var startRawX = 0f
+        var selectedAltIndex = 0
+        var activeAltsStyled: List<String> = emptyList()
+        var activeAltsRaw: List<String> = emptyList()
+        var altItemViews: List<TextView> = emptyList()
+
         val lpRunnable = Runnable {
+            val currentChar = if (isShift) baseCh.uppercaseChar() else baseCh
+            val alternatives = altCharsMap[currentChar]
             if (!alternatives.isNullOrEmpty()) {
-                altMenuOpened = true; keyPopup?.dismiss()
-                showAltCharsPopup(btn, alternatives.map { transformChar(it[0]) }, alternatives, palette, dark)
+                altMenuOpened = true
+                selectedAltIndex = 0
+                activeAltsRaw = alternatives
+                activeAltsStyled = alternatives.map { transformChar(it[0]) }
+                keyPopup?.dismiss()
+                altItemViews = showAltCharsPopup(btn, activeAltsStyled, activeAltsRaw, palette, dark) { chosenStyled, chosenRaw ->
+                    currentInputConnection?.commitText(chosenStyled, 1)
+                    if (chosenRaw.length == 1) { currentWord.append(chosenRaw[0]); requestSpellSuggestions() }
+                    altCharsPopup?.dismiss()
+                    if (isShift) { isShift = false; updateShiftLabelsOnly() }
+                }
             }
         }
+
         btn.setOnTouchListener { v, event ->
+            val currentChar = if (isShift) baseCh.uppercaseChar() else baseCh
+            val styledChar = transformChar(currentChar)
             when (event.action) {
-                MotionEvent.ACTION_DOWN -> { altMenuOpened = false; triggerFeedback(); showKeyPopup(v, styledChar, dark); if (!alternatives.isNullOrEmpty()) handler.postDelayed(lpRunnable, 340); false }
-                MotionEvent.ACTION_UP -> {
-                    handler.removeCallbacks(lpRunnable); keyPopup?.dismiss()
-                    if (!altMenuOpened) { currentInputConnection?.commitText(styledChar, 1); currentWord.append(rawChar); requestSpellSuggestions(); if (isShift) { isShift = false; renderKeyboard() } }
-                    false
+                MotionEvent.ACTION_DOWN -> {
+                    altMenuOpened = false
+                    startRawX = event.rawX
+                    triggerFeedback()
+                    showKeyPopup(v, styledChar, dark)
+                    if (altCharsMap.containsKey(currentChar)) handler.postDelayed(lpRunnable, 280)
+                    true
                 }
-                MotionEvent.ACTION_CANCEL -> { handler.removeCallbacks(lpRunnable); keyPopup?.dismiss(); false }
+                MotionEvent.ACTION_MOVE -> {
+                    if (altMenuOpened && altItemViews.isNotEmpty()) {
+                        val deltaX = event.rawX - startRawX
+                        val stepPx = dp(34)
+                        val newIdx = (deltaX / stepPx).toInt().coerceIn(0, altItemViews.size - 1)
+                        if (newIdx != selectedAltIndex) {
+                            selectedAltIndex = newIdx
+                            altItemViews.forEachIndexed { idx, tv ->
+                                val sel = (idx == selectedAltIndex)
+                                tv.setTextColor(Color.parseColor(if (sel) palette.accentText else palette.textPrimary))
+                                tv.background = GradientDrawable().apply {
+                                    setColor(Color.parseColor(if (sel) palette.accent else "transparent"))
+                                    cornerRadius = dp(7).toFloat()
+                                }
+                            }
+                        }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    handler.removeCallbacks(lpRunnable)
+                    keyPopup?.dismiss()
+                    if (altMenuOpened) {
+                        // Si deslizó el dedo, inserta la seleccionada al soltar; si no deslizó, deja el popup abierto para tocar
+                        if (kotlin.math.abs(event.rawX - startRawX) > dp(12) && activeAltsStyled.isNotEmpty()) {
+                            val chosenStyled = activeAltsStyled[selectedAltIndex]
+                            val chosenRaw = activeAltsRaw[selectedAltIndex]
+                            currentInputConnection?.commitText(chosenStyled, 1)
+                            if (chosenRaw.length == 1) { currentWord.append(chosenRaw[0]); requestSpellSuggestions() }
+                            altCharsPopup?.dismiss()
+                            if (isShift) { isShift = false; updateShiftLabelsOnly() }
+                        }
+                    } else {
+                        currentInputConnection?.commitText(styledChar, 1)
+                        currentWord.append(currentChar)
+                        requestSpellSuggestions()
+                        if (isShift) { isShift = false; updateShiftLabelsOnly() }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    handler.removeCallbacks(lpRunnable)
+                    keyPopup?.dismiss()
+                    true
+                }
                 else -> false
             }
         }
     }
 
-    private fun showAltCharsPopup(anchor: View, styledAlts: List<String>, rawAlts: List<String>, palette: ThemePalette, dark: Boolean) {
+    private fun showAltCharsPopup(
+        anchor: View, styledAlts: List<String>, rawAlts: List<String>,
+        palette: ThemePalette, dark: Boolean, onChoose: (String, String) -> Unit
+    ): List<TextView> {
         altCharsPopup?.dismiss()
+        val views = mutableListOf<TextView>()
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; setPadding(dp(6), dp(6), dp(6), dp(6))
-            background = GradientDrawable().apply { setColor(Color.parseColor(if (dark) "#3A3A3C" else "#FFFFFF")); cornerRadius = dp(10).toFloat(); setStroke(dp(1), Color.parseColor(if (dark) "#636366" else "#C7C7CC")) }
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor(if (dark) "#3A3A3C" else "#FFFFFF"))
+                cornerRadius = dp(10).toFloat()
+                setStroke(dp(1), Color.parseColor(if (dark) "#636366" else "#C7C7CC"))
+            }
         }
         styledAlts.forEachIndexed { idx, label ->
-            row.addView(TextView(this).apply {
-                text = label; textSize = 20f; gravity = Gravity.CENTER; setPadding(dp(11), dp(6), dp(11), dp(6))
+            val tv = TextView(this).apply {
+                text = label; textSize = 20f; gravity = Gravity.CENTER; setPadding(dp(12), dp(7), dp(12), dp(7))
                 setTextColor(Color.parseColor(if (idx == 0) palette.accentText else palette.textPrimary))
                 background = GradientDrawable().apply { setColor(Color.parseColor(if (idx == 0) palette.accent else "transparent")); cornerRadius = dp(7).toFloat() }
                 setOnClickListener {
-                    triggerFeedback(); currentInputConnection?.commitText(label, 1)
-                    if (rawAlts[idx].length == 1) { currentWord.append(rawAlts[idx][0]); requestSpellSuggestions() }
-                    altCharsPopup?.dismiss(); if (isShift) { isShift = false; renderKeyboard() }
+                    triggerFeedback()
+                    onChoose(label, rawAlts[idx])
                 }
-            })
+            }
+            views.add(tv)
+            row.addView(tv)
         }
         row.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+        val screenW = resources.displayMetrics.widthPixels
+        val loc = IntArray(2)
+        anchor.getLocationOnScreen(loc)
+        val targetX = (loc[0] + (anchor.width - row.measuredWidth) / 2).coerceIn(dp(6), (screenW - row.measuredWidth - dp(6)).coerceAtLeast(dp(6)))
+        val targetY = (loc[1] - row.measuredHeight - dp(8)).coerceAtLeast(dp(10))
+
         altCharsPopup = PopupWindow(row, LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT, true).apply {
-            elevation = dp(10).toFloat(); showAsDropDown(anchor, ((anchor.width - row.measuredWidth) / 2).coerceIn(-dp(40), dp(40)), -anchor.height - row.measuredHeight - dp(6))
+            elevation = dp(12).toFloat()
+            showAtLocation(rootContainer, Gravity.NO_GRAVITY, targetX, targetY)
         }
+        return views
     }
 
     private fun showKeyPopup(anchor: View, label: String, dark: Boolean) {
@@ -352,19 +478,27 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         val handler = Handler(Looper.getMainLooper())
         var altOpened = false
         val alts = altSymMap[sym]
-        val lpRunnable = Runnable { if (!alts.isNullOrEmpty()) { altOpened = true; keyPopup?.dismiss(); showAltCharsPopup(btn, alts, alts, palette, dark) } }
+        val lpRunnable = Runnable {
+            if (!alts.isNullOrEmpty()) {
+                altOpened = true; keyPopup?.dismiss()
+                showAltCharsPopup(btn, alts, alts, palette, dark) { chosen, _ ->
+                    commitWordBoundary(chosen, false)
+                    altCharsPopup?.dismiss()
+                }
+            }
+        }
         btn.setOnTouchListener { v, event ->
             when (event.action) {
-                MotionEvent.ACTION_DOWN -> { altOpened = false; triggerFeedback(); showKeyPopup(v, sym, dark); if (!alts.isNullOrEmpty()) handler.postDelayed(lpRunnable, 340); false }
-                MotionEvent.ACTION_UP -> { handler.removeCallbacks(lpRunnable); keyPopup?.dismiss(); if (!altOpened) commitWordBoundary(sym, false); false }
-                MotionEvent.ACTION_CANCEL -> { handler.removeCallbacks(lpRunnable); keyPopup?.dismiss(); false }
+                MotionEvent.ACTION_DOWN -> { altOpened = false; triggerFeedback(); showKeyPopup(v, sym, dark); if (!alts.isNullOrEmpty()) handler.postDelayed(lpRunnable, 280); true }
+                MotionEvent.ACTION_UP -> { handler.removeCallbacks(lpRunnable); keyPopup?.dismiss(); if (!altOpened) commitWordBoundary(sym, false); true }
+                MotionEvent.ACTION_CANCEL -> { handler.removeCallbacks(lpRunnable); keyPopup?.dismiss(); true }
                 else -> false
             }
         }
     }
 
     private fun requestSpellSuggestions() {
-        if (!getSharedPreferences("keyboard_prefs", Context.MODE_PRIVATE).getBoolean("auto_correct_space", true) || currentFontMode != 0 || currentWord.length < 2) { topAutoSuggestion = null; return }
+        if (!prefAutoCorrect || currentFontMode != 0 || currentWord.length < 2) { topAutoSuggestion = null; return }
         spellSession?.getSentenceSuggestions(arrayOf(TextInfo(currentWord.toString())), 1)
     }
 
@@ -379,7 +513,7 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
     override fun onGetSuggestions(results: Array<out SuggestionsInfo>?) {}
 
     private fun commitWordBoundary(symbol: String, isSpace: Boolean) {
-        if (isSpace && getSharedPreferences("keyboard_prefs", Context.MODE_PRIVATE).getBoolean("auto_correct_space", true) && currentFontMode == 0 && currentWord.length >= 2 && !topAutoSuggestion.isNullOrBlank()) {
+        if (isSpace && prefAutoCorrect && currentFontMode == 0 && currentWord.length >= 2 && !topAutoSuggestion.isNullOrBlank()) {
             currentInputConnection?.deleteSurroundingText(currentWord.length, 0); currentInputConnection?.commitText("$topAutoSuggestion ", 1)
         } else currentInputConnection?.commitText(symbol, 1)
         currentWord.clear(); topAutoSuggestion = null
@@ -391,8 +525,8 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         val deleteRunnable = object : Runnable { override fun run() { performDelete(); handler.postDelayed(this, 60) } }
         btn.setOnTouchListener { _, event ->
             when (event.action) {
-                MotionEvent.ACTION_DOWN -> { triggerFeedback(); performDelete(); handler.postDelayed(deleteRunnable, 350); false }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { handler.removeCallbacks(deleteRunnable); false }
+                MotionEvent.ACTION_DOWN -> { triggerFeedback(); performDelete(); handler.postDelayed(deleteRunnable, 350); true }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { handler.removeCallbacks(deleteRunnable); true }
                 else -> false
             }
         }
@@ -406,12 +540,10 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         if (!before.isNullOrEmpty()) {
             var idx = before.length - 1
             var count = 0
-            // Si termina en acento/virgulilla combinada (ej. ñ o á estilizada)
             if (Character.getType(before[idx]) == Character.NON_SPACING_MARK.toInt() && idx > 0) {
                 count++
                 idx--
             }
-            // Si el carácter base es un par sustituto UTF-16 (letras matemáticas Unicode)
             if (idx >= 1 && Character.isLowSurrogate(before[idx]) && Character.isHighSurrogate(before[idx - 1])) {
                 count += 2
             } else {
@@ -446,18 +578,16 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     private fun triggerFeedback() {
-        val prefs = getSharedPreferences("keyboard_prefs", Context.MODE_PRIVATE)
-        if (prefs.getBoolean("sound_enabled", true)) {
-            val vol = prefs.getInt("sound_volume", 85) / 100f
-            if (clickSoundId != 0 && vol > 0f) soundPool.play(clickSoundId, vol, vol, 1, 0, 1f)
+        if (prefSoundEnabled && clickSoundId != 0 && prefSoundVol > 0f) {
+            soundPool.play(clickSoundId, prefSoundVol, prefSoundVol, 1, 0, 1f)
         }
-        if (prefs.getBoolean("vibrate_enabled", true)) {
-            val ms = prefs.getInt("vibrate_strength", 18).coerceAtLeast(5)
+        if (prefVibrateEnabled) {
             try {
-                val vib = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
-                else @Suppress("DEPRECATION") (getSystemService(Context.VIBRATOR_SERVICE) as Vibrator)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) vib.vibrate(VibrationEffect.createOneShot(ms.toLong(), VibrationEffect.DEFAULT_AMPLITUDE))
-                else @Suppress("DEPRECATION") vib.vibrate(ms.toLong())
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    cachedVibrator?.vibrate(VibrationEffect.createOneShot(prefVibrateMs, VibrationEffect.DEFAULT_AMPLITUDE))
+                } else {
+                    @Suppress("DEPRECATION") cachedVibrator?.vibrate(prefVibrateMs)
+                }
             } catch (_: Exception) {}
         }
     }
