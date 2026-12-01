@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
@@ -34,9 +35,11 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
     private lateinit var rootContainer: LinearLayout
     private lateinit var suggestionsContainer: LinearLayout
     private var keyPopup: PopupWindow? = null
+    private var fontMenuPopup: PopupWindow? = null
     private var popupText: TextView? = null
     private var spellSession: SpellCheckerSession? = null
     private val currentWord = StringBuilder()
+    private var topAutoSuggestion: String? = null
 
     data class ThemePalette(
         val bgRoot: String, val bgKey: String, val bgKeyPressed: String,
@@ -112,6 +115,7 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         currentWord.clear()
+        topAutoSuggestion = null
         reloadSoundIfNeeded()
         if (::rootContainer.isInitialized) renderKeyboard()
     }
@@ -176,15 +180,16 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
             rootContainer.setBackgroundColor(Color.parseColor(palette.bgRoot))
         }
 
+        // Barra superior moderna
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, 0, 0, dp(4))
         }
 
-        val fontNames = listOf("Aa", "𝐀𝐚", "𝒜𝒶", "𝙰𝚊")
+        val fontIcons = listOf("Aa", "𝐀𝐚", "𝒜𝒶", "𝙰𝚊")
         val fontBtn = createStyledButton(
-            label = fontNames[currentFontMode],
+            label = fontIcons[currentFontMode],
             weight = 0.85f,
             bgHex = if (currentFontMode == 0) palette.bgAction else palette.accent,
             pressedHex = palette.bgActionPressed,
@@ -195,17 +200,7 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         ) {}
         fontBtn.setOnClickListener { anchor ->
             playClick()
-            val popup = PopupMenu(this, anchor)
-            popup.menu.add(0, 0, 0, "Normal (Gboard)")
-            popup.menu.add(0, 1, 1, "𝐍𝐞𝐠𝐫𝐢𝐭𝐚 𝐒𝐞𝐫𝐢𝐟")
-            popup.menu.add(0, 2, 2, "𝒞𝓊𝓇𝓈𝒾𝓋𝒶 𝒮𝒸𝓇𝒾𝓅𝓉")
-            popup.menu.add(0, 3, 3, "𝙼𝚘𝚗𝚘𝚎𝚜𝚙𝚊𝚌𝚒𝚘")
-            popup.setOnMenuItemClickListener { item ->
-                currentFontMode = item.itemId
-                renderKeyboard()
-                true
-            }
-            popup.show()
+            showModernFontMenu(anchor, palette)
         }
         topBar.addView(fontBtn)
 
@@ -245,27 +240,76 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         })
         bottomRow.addView(createStyledButton(",", weight = 0.9f, bgHex = palette.bgKey, pressedHex = palette.bgKeyPressed, textColorHex = palette.textPrimary, heightDp = kHeight, alphaPct = keyAlpha) {
             playClick()
-            commitWordBoundary(",")
+            commitWordBoundary(",", false)
         })
         bottomRow.addView(createStyledButton("español", weight = 4.2f, bgHex = palette.bgKey, pressedHex = palette.bgKeyPressed, textColorHex = palette.textSecondary, textSizeSp = 13f, heightDp = kHeight, alphaPct = keyAlpha) {
             playClick()
-            commitWordBoundary(" ")
+            commitWordBoundary(" ", true)
         })
         bottomRow.addView(createStyledButton(".", weight = 0.9f, bgHex = palette.bgKey, pressedHex = palette.bgKeyPressed, textColorHex = palette.textPrimary, heightDp = kHeight, alphaPct = keyAlpha) {
             playClick()
-            commitWordBoundary(".")
+            commitWordBoundary(".", false)
         })
         bottomRow.addView(createStyledButton("↵", weight = 1.4f, bgHex = palette.accent, pressedHex = palette.accent, textColorHex = palette.accentText, heightDp = kHeight, alphaPct = 100) {
             playClick()
             currentWord.clear()
+            topAutoSuggestion = null
             sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
         })
         rootContainer.addView(bottomRow)
     }
 
+    private fun showModernFontMenu(anchor: View, palette: ThemePalette) {
+        fontMenuPopup?.dismiss()
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor(palette.bgKey))
+                cornerRadius = dp(16).toFloat()
+                setStroke(dp(1), Color.parseColor(palette.accent))
+            }
+        }
+        val options = listOf(
+            "Aa  Normal (Gboard)",
+            "𝐀𝐚  𝐍𝐞𝐠𝐫𝐢𝐭𝐚 𝐒𝐞𝐫𝐢𝐟",
+            "𝒜𝒶  𝒞𝓊𝓇𝓈𝒾𝓋𝒶 𝒮𝒸𝓇𝒾𝓅𝓉",
+            "𝙰𝚊  𝙼𝚘𝚗𝚘𝚎𝚜𝚙𝚊𝚌𝚒𝚘"
+        )
+        options.forEachIndexed { idx, label ->
+            val selected = currentFontMode == idx
+            val itemBtn = TextView(this).apply {
+                text = label
+                textSize = 15f
+                if (selected) setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor(if (selected) palette.accentText else palette.textPrimary))
+                setPadding(dp(16), dp(11), dp(20), dp(11))
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor(if (selected) palette.accent else palette.bgAction))
+                    cornerRadius = dp(12).toFloat()
+                }
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    setMargins(0, dp(3), 0, dp(3))
+                }
+                setOnClickListener {
+                    playClick()
+                    currentFontMode = idx
+                    fontMenuPopup?.dismiss()
+                    renderKeyboard()
+                }
+            }
+            card.addView(itemBtn)
+        }
+        fontMenuPopup = PopupWindow(card, LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT, true).apply {
+            elevation = dp(8).toFloat()
+            showAsDropDown(anchor, 0, dp(6))
+        }
+    }
+
     private fun renderDefaultSuggestions(palette: ThemePalette, alphaPct: Int) {
         if (!::suggestionsContainer.isInitialized) return
         suggestionsContainer.removeAllViews()
+        topAutoSuggestion = null
         for (em in listOf("😂", "❤️", "👍", "🔥")) {
             suggestionsContainer.addView(createStyledButton(em, weight = 1f, bgHex = palette.bgAction, pressedHex = palette.bgActionPressed, textColorHex = palette.textPrimary, textSizeSp = 15f, heightDp = 34, alphaPct = alphaPct) {
                 playClick()
@@ -299,9 +343,17 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         Handler(Looper.getMainLooper()).post {
             if (!::suggestionsContainer.isInitialized) return@post
             if (suggestions.isEmpty()) { renderDefaultSuggestions(palette, alphaPct); return@post }
+            topAutoSuggestion = suggestions.firstOrNull()
             suggestionsContainer.removeAllViews()
-            suggestions.take(3).forEach { suggestion ->
-                suggestionsContainer.addView(createStyledButton(suggestion, weight = 1f, bgHex = palette.bgKey, pressedHex = palette.bgKeyPressed, textColorHex = palette.textPrimary, textSizeSp = 13f, heightDp = 34, alphaPct = alphaPct) {
+            suggestions.take(3).forEachIndexed { idx, suggestion ->
+                val isPrimary = (idx == 0)
+                suggestionsContainer.addView(createStyledButton(
+                    label = suggestion, weight = 1f,
+                    bgHex = if (isPrimary) palette.accent else palette.bgKey,
+                    pressedHex = palette.bgKeyPressed,
+                    textColorHex = if (isPrimary) palette.accentText else palette.textPrimary,
+                    textSizeSp = 13f, heightDp = 34, alphaPct = alphaPct
+                ) {
                     playClick()
                     currentInputConnection?.deleteSurroundingText(currentWord.length, 0)
                     currentInputConnection?.commitText("$suggestion ", 1)
@@ -314,9 +366,16 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
 
     override fun onGetSuggestions(results: Array<out SuggestionsInfo>?) {}
 
-    private fun commitWordBoundary(symbol: String) {
+    private fun commitWordBoundary(symbol: String, isSpace: Boolean) {
+        val prefs = getSharedPreferences("keyboard_prefs", Context.MODE_PRIVATE)
+        if (isSpace && prefs.getBoolean("auto_correct_space", false) && currentFontMode == 0 && currentWord.length >= 2 && !topAutoSuggestion.isNullOrBlank()) {
+            currentInputConnection?.deleteSurroundingText(currentWord.length, 0)
+            currentInputConnection?.commitText("$topAutoSuggestion ", 1)
+        } else {
+            currentInputConnection?.commitText(symbol, 1)
+        }
         currentWord.clear()
-        currentInputConnection?.commitText(symbol, 1)
+        topAutoSuggestion = null
         val (palette, _, alphaPct) = getActivePalette()
         renderDefaultSuggestions(palette, alphaPct)
     }
@@ -416,14 +475,14 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         for (r in listOf(listOf("1","2","3","4","5","6","7","8","9","0"), listOf("@","#","$","_","&","-","+","(",")","/"))) {
             val rowLayout = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             for (sym in r) {
-                rowLayout.addView(createStyledButton(sym, weight = 1f, bgHex = palette.bgKey, pressedHex = palette.bgKeyPressed, textColorHex = palette.textPrimary, heightDp = kHeight, alphaPct = alphaPct) { playClick(); commitWordBoundary(sym) })
+                rowLayout.addView(createStyledButton(sym, weight = 1f, bgHex = palette.bgKey, pressedHex = palette.bgKeyPressed, textColorHex = palette.textPrimary, heightDp = kHeight, alphaPct = alphaPct) { playClick(); commitWordBoundary(sym, false) })
             }
             rootContainer.addView(rowLayout)
         }
         val row3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         row3.addView(createStyledButton("=\\<", weight = 1.4f, bgHex = palette.bgAction, pressedHex = palette.bgActionPressed, textColorHex = palette.textPrimary, textSizeSp = 12f, heightDp = kHeight, alphaPct = alphaPct) { playClick(); currentLayer = 2; renderKeyboard() })
         for (sym in listOf("*","\"","'",":",";","!","?","¿","¡")) {
-            row3.addView(createStyledButton(sym, weight = 0.85f, bgHex = palette.bgKey, pressedHex = palette.bgKeyPressed, textColorHex = palette.textPrimary, heightDp = kHeight, alphaPct = alphaPct) { playClick(); commitWordBoundary(sym) })
+            row3.addView(createStyledButton(sym, weight = 0.85f, bgHex = palette.bgKey, pressedHex = palette.bgKeyPressed, textColorHex = palette.textPrimary, heightDp = kHeight, alphaPct = alphaPct) { playClick(); commitWordBoundary(sym, false) })
         }
         row3.addView(createBackspaceButton(palette, kHeight, alphaPct))
         rootContainer.addView(row3)
@@ -433,14 +492,14 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         for (r in listOf(listOf("~","`","|","•","√","π","÷","×","§","Δ"), listOf("£","¢","€","¥","^","°","=","{","}","\\"))) {
             val rowLayout = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             for (sym in r) {
-                rowLayout.addView(createStyledButton(sym, weight = 1f, bgHex = palette.bgKey, pressedHex = palette.bgKeyPressed, textColorHex = palette.textPrimary, heightDp = kHeight, alphaPct = alphaPct) { playClick(); commitWordBoundary(sym) })
+                rowLayout.addView(createStyledButton(sym, weight = 1f, bgHex = palette.bgKey, pressedHex = palette.bgKeyPressed, textColorHex = palette.textPrimary, heightDp = kHeight, alphaPct = alphaPct) { playClick(); commitWordBoundary(sym, false) })
             }
             rootContainer.addView(rowLayout)
         }
         val row3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         row3.addView(createStyledButton("?123", weight = 1.4f, bgHex = palette.bgAction, pressedHex = palette.bgActionPressed, textColorHex = palette.textPrimary, textSizeSp = 12f, heightDp = kHeight, alphaPct = alphaPct) { playClick(); currentLayer = 1; renderKeyboard() })
         for (sym in listOf("%","©","®","™","✓","[","]","<",">")) {
-            row3.addView(createStyledButton(sym, weight = 0.85f, bgHex = palette.bgKey, pressedHex = palette.bgKeyPressed, textColorHex = palette.textPrimary, heightDp = kHeight, alphaPct = alphaPct) { playClick(); commitWordBoundary(sym) })
+            row3.addView(createStyledButton(sym, weight = 0.85f, bgHex = palette.bgKey, pressedHex = palette.bgKeyPressed, textColorHex = palette.textPrimary, heightDp = kHeight, alphaPct = alphaPct) { playClick(); commitWordBoundary(sym, false) })
         }
         row3.addView(createBackspaceButton(palette, kHeight, alphaPct))
         rootContainer.addView(row3)
@@ -500,6 +559,6 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
     }
 
     override fun onDestroy() {
-        keyPopup?.dismiss(); spellSession?.close(); soundPool.release(); super.onDestroy()
+        keyPopup?.dismiss(); fontMenuPopup?.dismiss(); spellSession?.close(); soundPool.release(); super.onDestroy()
     }
 }

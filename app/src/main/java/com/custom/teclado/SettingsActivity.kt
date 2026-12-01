@@ -3,9 +3,13 @@ package com.custom.teclado
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import android.view.Gravity
 import android.view.inputmethod.InputMethodManager
 import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
@@ -20,27 +24,46 @@ class SettingsActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        supportActionBar?.hide()
         val prefs = getSharedPreferences("keyboard_prefs", Context.MODE_PRIVATE)
-        val scroll = ScrollView(this)
-        val layout = LinearLayout(this).apply {
+
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(Color.parseColor("#F4F6F9"))
+        }
+        val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(48, 48, 48, 48)
+            setPadding(dp(16), dp(24), dp(16), dp(32))
         }
 
-        layout.addView(sectionTitle("1. Activación en Android"))
-        layout.addView(Button(this).apply {
-            text = "Activar teclado en Ajustes del sistema"
-            setOnClickListener { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
+        // Encabezado moderno
+        root.addView(TextView(this).apply {
+            text = "Teclado Custom"
+            textSize = 26f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#1A1C1E"))
         })
-        layout.addView(Button(this).apply {
-            text = "Seleccionar como teclado activo"
-            setOnClickListener {
-                val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-                imm.showInputMethodPicker()
-            }
+        root.addView(TextView(this).apply {
+            text = "Personalización, temas y sonido estilo iOS"
+            textSize = 14f
+            setTextColor(Color.parseColor("#5F6368"))
+            setPadding(0, dp(2), 0, dp(18))
         })
 
-        layout.addView(sectionTitle("2. Temas de colores"))
+        // Tarjeta 1: Activación
+        val card1 = createCard()
+        card1.addView(cardTitle("1. Activación rápida"))
+        card1.addView(createPillButton("Activar en Ajustes de Android", "#1A73E8", "#FFFFFF") {
+            startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
+        })
+        card1.addView(createPillButton("Seleccionar teclado activo", "#E8F0FE", "#1A73E8") {
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+            imm.showInputMethodPicker()
+        })
+        root.addView(card1)
+
+        // Tarjeta 2: Temas y Galería
+        val card2 = createCard()
+        card2.addView(cardTitle("2. Apariencia y fondo"))
         val themeGroup = RadioGroup(this)
         val themes = listOf(
             "Automático (Gboard Claro/Oscuro)",
@@ -49,12 +72,15 @@ class SettingsActivity : AppCompatActivity() {
             "Azul Océano",
             "Rosa Pastel",
             "Morado Nocturno",
-            "Personalizado con Foto de Galería"
+            "Foto de Galería"
         )
         val savedTheme = prefs.getInt("theme_mode", 0)
         themes.forEachIndexed { index, label ->
             themeGroup.addView(RadioButton(this).apply {
                 text = label
+                textSize = 15f
+                setTextColor(Color.parseColor("#202124"))
+                setPadding(dp(6), dp(8), 0, dp(8))
                 id = 100 + index
                 isChecked = (savedTheme == index)
             })
@@ -62,29 +88,31 @@ class SettingsActivity : AppCompatActivity() {
         themeGroup.setOnCheckedChangeListener { _, checkedId ->
             prefs.edit().putInt("theme_mode", checkedId - 100).apply()
         }
-        layout.addView(themeGroup)
+        card2.addView(themeGroup)
 
-        layout.addView(Button(this).apply {
-            text = "Seleccionar foto de fondo desde Galería"
-            setOnClickListener {
-                val intent = Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" }
-                startActivityForResult(Intent.createChooser(intent, "Elige una imagen"), PICK_IMAGE_REQ)
-            }
+        card2.addView(createPillButton("Elegir foto desde Galería", "#E8F0FE", "#1A73E8") {
+            val intent = Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" }
+            startActivityForResult(Intent.createChooser(intent, "Elige una imagen"), PICK_IMAGE_REQ)
         })
         statusImageText = TextView(this).apply {
             val hasBg = File(filesDir, "custom_bg.jpg").exists()
-            text = if (hasBg) "Fondo actual: Imagen cargada" else "Fondo actual: Ninguna imagen seleccionada"
-            setPadding(0, 4, 0, 12)
+            text = if (hasBg) "Fondo: Imagen personalizada cargada" else "Fondo: Sin imagen seleccionada"
+            textSize = 13f
+            setTextColor(Color.parseColor("#5F6368"))
+            setPadding(0, dp(4), 0, dp(12))
         }
-        layout.addView(statusImageText)
+        card2.addView(statusImageText)
 
         val alphaLabel = TextView(this).apply {
             text = "Opacidad de teclas sobre foto: ${prefs.getInt("key_alpha", 85)}%"
+            textSize = 14f
+            setTextColor(Color.parseColor("#202124"))
         }
-        layout.addView(alphaLabel)
-        layout.addView(SeekBar(this).apply {
+        card2.addView(alphaLabel)
+        card2.addView(SeekBar(this).apply {
             max = 100
             progress = prefs.getInt("key_alpha", 85)
+            setPadding(0, dp(8), 0, dp(8))
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
                     val safeP = p.coerceAtLeast(25)
@@ -95,27 +123,35 @@ class SettingsActivity : AppCompatActivity() {
                 override fun onStopTrackingTouch(sb: SeekBar?) {}
             })
         })
+        root.addView(card2)
 
-        layout.addView(sectionTitle("3. Sonido estilo iPhone"))
-        layout.addView(Switch(this).apply {
-            text = "Activar sonido al presionar teclas"
+        // Tarjeta 3: Sonido estilo iPhone
+        val card3 = createCard()
+        card3.addView(cardTitle("3. Sonido de teclas"))
+        card3.addView(Switch(this).apply {
+            text = "Sonido al escribir"
+            textSize = 15f
+            setTextColor(Color.parseColor("#202124"))
             isChecked = prefs.getBoolean("sound_enabled", true)
+            setPadding(0, dp(4), 0, dp(12))
             setOnCheckedChangeListener { _, isChecked ->
                 prefs.edit().putBoolean("sound_enabled", isChecked).apply()
             }
         })
 
         val volLabel = TextView(this).apply {
-            text = "Volumen del clic: ${prefs.getInt("sound_volume", 85)}%"
-            setPadding(0, 12, 0, 4)
+            text = "Volumen: ${prefs.getInt("sound_volume", 85)}%"
+            textSize = 14f
+            setTextColor(Color.parseColor("#202124"))
         }
-        layout.addView(volLabel)
-        layout.addView(SeekBar(this).apply {
+        card3.addView(volLabel)
+        card3.addView(SeekBar(this).apply {
             max = 100
             progress = prefs.getInt("sound_volume", 85)
+            setPadding(0, dp(8), 0, dp(12))
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
-                    volLabel.text = "Volumen del clic: $p%"
+                    volLabel.text = "Volumen: $p%"
                     prefs.edit().putInt("sound_volume", p).apply()
                 }
                 override fun onStartTrackingTouch(sb: SeekBar?) {}
@@ -123,44 +159,59 @@ class SettingsActivity : AppCompatActivity() {
             })
         })
 
-        layout.addView(Button(this).apply {
-            text = "Cargar archivo de sonido propio (.wav / .ogg)"
-            setOnClickListener {
-                val intent = Intent(Intent.ACTION_GET_CONTENT).apply { type = "audio/*" }
-                startActivityForResult(Intent.createChooser(intent, "Elige sonido de tecla"), PICK_AUDIO_REQ)
-            }
+        card3.addView(createPillButton("Cargar audio propio (.wav / .ogg)", "#E8F0FE", "#1A73E8") {
+            val intent = Intent(Intent.ACTION_GET_CONTENT).apply { type = "audio/*" }
+            startActivityForResult(Intent.createChooser(intent, "Elige sonido de tecla"), PICK_AUDIO_REQ)
         })
         statusAudioText = TextView(this).apply {
             val hasAudio = File(filesDir, "custom_click.audio").exists()
-            text = if (hasAudio) "Audio activo: Archivo personalizado" else "Audio activo: Clic estilo iPhone integrado"
-            setPadding(0, 4, 0, 8)
+            text = if (hasAudio) "Audio: Archivo personalizado" else "Audio: Clic estilo iPhone integrado"
+            textSize = 13f
+            setTextColor(Color.parseColor("#5F6368"))
+            setPadding(0, dp(4), 0, dp(8))
         }
-        layout.addView(statusAudioText)
+        card3.addView(statusAudioText)
 
-        layout.addView(Button(this).apply {
-            text = "Restaurar sonido integrado"
-            setOnClickListener {
-                File(filesDir, "custom_click.audio").delete()
-                statusAudioText.text = "Audio activo: Clic estilo iPhone integrado"
-                Toast.makeText(this@SettingsActivity, "Sonido restaurado", Toast.LENGTH_SHORT).show()
-            }
+        card3.addView(createPillButton("Restaurar sonido integrado", "#F1F3F4", "#3C4043") {
+            File(filesDir, "custom_click.audio").delete()
+            statusAudioText.text = "Audio: Clic estilo iPhone integrado"
+            Toast.makeText(this@SettingsActivity, "Sonido restaurado", Toast.LENGTH_SHORT).show()
         })
+        root.addView(card3)
 
-        layout.addView(sectionTitle("4. Corrección y tamaño"))
-        layout.addView(Switch(this).apply {
-            text = "Mostrar barra de sugerencias ortográficas"
+        // Tarjeta 4: Corrección y tamaño
+        val card4 = createCard()
+        card4.addView(cardTitle("4. Corrección y altura"))
+        card4.addView(Switch(this).apply {
+            text = "Barra de sugerencias ortográficas"
+            textSize = 15f
+            setTextColor(Color.parseColor("#202124"))
             isChecked = prefs.getBoolean("suggestions_enabled", true)
+            setPadding(0, dp(4), 0, dp(10))
             setOnCheckedChangeListener { _, isChecked ->
                 prefs.edit().putBoolean("suggestions_enabled", isChecked).apply()
             }
         })
+        card4.addView(Switch(this).apply {
+            text = "Autocorregir al presionar Espacio"
+            textSize = 15f
+            setTextColor(Color.parseColor("#202124"))
+            isChecked = prefs.getBoolean("auto_correct_space", false)
+            setPadding(0, dp(4), 0, dp(14))
+            setOnCheckedChangeListener { _, isChecked ->
+                prefs.edit().putBoolean("auto_correct_space", isChecked).apply()
+            }
+        })
 
         val heightGroup = RadioGroup(this)
-        val heights = listOf("Altura Compacta", "Altura Normal (Gboard)", "Altura Grande")
+        val heights = listOf("Compacta", "Normal (Gboard)", "Grande")
         val savedHeight = prefs.getInt("key_height", 1)
         heights.forEachIndexed { index, label ->
             heightGroup.addView(RadioButton(this).apply {
                 text = label
+                textSize = 15f
+                setTextColor(Color.parseColor("#202124"))
+                setPadding(dp(6), dp(6), 0, dp(6))
                 id = 200 + index
                 isChecked = (savedHeight == index)
             })
@@ -168,11 +219,52 @@ class SettingsActivity : AppCompatActivity() {
         heightGroup.setOnCheckedChangeListener { _, checkedId ->
             prefs.edit().putInt("key_height", checkedId - 200).apply()
         }
-        layout.addView(heightGroup)
+        card4.addView(heightGroup)
+        root.addView(card4)
 
-        scroll.addView(layout)
+        scroll.addView(root)
         setContentView(scroll)
     }
+
+    private fun createCard(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(18), dp(18), dp(18), dp(18))
+        background = GradientDrawable().apply {
+            setColor(Color.WHITE)
+            cornerRadius = dp(16).toFloat()
+            setStroke(dp(1), Color.parseColor("#E0E4E8"))
+        }
+        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            setMargins(0, 0, 0, dp(16))
+        }
+    }
+
+    private fun cardTitle(text: String): TextView = TextView(this).apply {
+        this.text = text
+        textSize = 17f
+        setTypeface(null, Typeface.BOLD)
+        setTextColor(Color.parseColor("#1A73E8"))
+        setPadding(0, 0, 0, dp(12))
+    }
+
+    private fun createPillButton(label: String, bgHex: String, textHex: String, onClick: () -> Unit): Button = Button(this).apply {
+        text = label
+        isAllCaps = false
+        textSize = 14f
+        setTypeface(null, Typeface.BOLD)
+        setTextColor(Color.parseColor(textHex))
+        gravity = Gravity.CENTER
+        background = GradientDrawable().apply {
+            setColor(Color.parseColor(bgHex))
+            cornerRadius = dp(24).toFloat()
+        }
+        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(44)).apply {
+            setMargins(0, dp(4), 0, dp(6))
+        }
+        setOnClickListener { onClick() }
+    }
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
@@ -182,11 +274,11 @@ class SettingsActivity : AppCompatActivity() {
         if (requestCode == PICK_IMAGE_REQ) {
             copyUriToInternalFile(uri, "custom_bg.jpg")
             prefs.edit().putInt("theme_mode", 6).apply()
-            statusImageText.text = "Fondo actual: Imagen cargada (Tema 7 activo)"
-            Toast.makeText(this, "Foto guardada como fondo de teclado", Toast.LENGTH_SHORT).show()
+            statusImageText.text = "Fondo: Imagen personalizada cargada"
+            Toast.makeText(this, "Foto aplicada", Toast.LENGTH_SHORT).show()
         } else if (requestCode == PICK_AUDIO_REQ) {
             copyUriToInternalFile(uri, "custom_click.audio")
-            statusAudioText.text = "Audio activo: Archivo personalizado"
+            statusAudioText.text = "Audio: Archivo personalizado"
             Toast.makeText(this, "Sonido actualizado", Toast.LENGTH_SHORT).show()
         }
     }
@@ -195,11 +287,5 @@ class SettingsActivity : AppCompatActivity() {
         contentResolver.openInputStream(uri)?.use { input ->
             FileOutputStream(File(filesDir, filename)).use { output -> input.copyTo(output) }
         }
-    }
-
-    private fun sectionTitle(title: String): TextView = TextView(this).apply {
-        text = title
-        textSize = 18f
-        setPadding(0, 28, 0, 12)
     }
 }
