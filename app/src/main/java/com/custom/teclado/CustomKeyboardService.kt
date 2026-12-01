@@ -488,10 +488,10 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             val w = MeasureSpec.getSize(widthMeasureSpec)
             val totalRowsFactor = when (currentLayer) {
-                5, 1 -> 4.0f
-                else -> 4.80f
+                5, 1 -> 3.60f
+            else -> 4.40f
             }
-            val h = (rowHeightPx * totalRowsFactor).toInt().coerceAtLeast(dp(if (currentLayer == 5 || currentLayer == 1) 185 else 215))
+            val h = (rowHeightPx * totalRowsFactor).toInt().coerceAtLeast(dp(if (currentLayer == 5 || currentLayer == 1) 165 else 195))
             setMeasuredDimension(w, h)
         }
 
