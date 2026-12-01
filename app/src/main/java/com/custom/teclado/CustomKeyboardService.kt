@@ -35,7 +35,7 @@ class CustomKeyboardService : InputMethodService() {
     private lateinit var frameWrapper: FrameLayout; private lateinit var touchRoot: MultiTouchRootLayout; private lateinit var overlayLayer: FrameLayout
     private val letterKeys = mutableListOf<Pair<TextView, Char>>()
     private var shiftKeyView: TextView? = null
-    private var prefSoundEnabled = true; private var prefSoundVol = 0.85f; private var cachedRadiusPx = 15f
+    private var prefSoundEnabled = true; private var prefSoundVol = 0.85f; private var cachedRadiusPx = 15f; private var cachedKeyHeightDp = 46; private var cachedThemeMode = 0; private var cachedKeyAlpha = 85; private val mainHandler = Handler(Looper.getMainLooper())
     private var activePalette: ThemePalette? = null
     private val clipboardHistory = mutableListOf<String>(); private val pinnedClips = mutableSetOf<String>()
     private var clipListener: ClipboardManager.OnPrimaryClipChangedListener? = null
@@ -113,6 +113,9 @@ class CustomKeyboardService : InputMethodService() {
         prefSoundEnabled = prefs.getBoolean("sound_enabled", true); prefSoundVol = prefs.getInt("sound_volume", 85) / 100f
         val dpVal = when (prefs.getInt("key_shape", 0)) { 1 -> 1; 2 -> 16; 3 -> 50; else -> 5 }
         cachedRadiusPx = dp(dpVal).toFloat()
+        cachedKeyHeightDp = when (prefs.getInt("key_height", 1)) { 0 -> 41; 2 -> 53; else -> 46 }
+        cachedThemeMode = prefs.getInt("theme_mode", 0)
+        cachedKeyAlpha = prefs.getInt("key_alpha", 85)
     }
     private fun reloadSounds() {
         val customAudio = File(filesDir, "custom_click.audio")
@@ -201,8 +204,7 @@ class CustomKeyboardService : InputMethodService() {
     }
     interface KeyActionHandler { fun onPointerDown(view: View, rawX: Float); fun onPointerMove(rawX: Float); fun onPointerUp(cancelled: Boolean) }
     private fun getActivePalette(): Triple<ThemePalette, Boolean, Int> {
-        val prefs = getSharedPreferences("keyboard_prefs", Context.MODE_PRIVATE)
-        val mode = prefs.getInt("theme_mode", 0); val alphaPct = prefs.getInt("key_alpha", 85)
+        val mode = cachedThemeMode; val alphaPct = cachedKeyAlpha
         val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         val iosLight = ThemePalette("#D1D5DB", "#FFFFFF", "#898A8D", "#E5E5EA", "#ACB3BF", "#8E95A2", "#000000", "#007AFF", "#FFFFFF")
         val iosDark = ThemePalette("#1C1C1E", "#48484A", "#121214", "#636366", "#2C2C2E", "#3A3A3C", "#FFFFFF", "#0A84FF", "#FFFFFF")
@@ -219,7 +221,7 @@ class CustomKeyboardService : InputMethodService() {
         val c = Color.parseColor(hex)
         return if (alphaPct >= 100) c else Color.argb((255 * (alphaPct / 100f)).toInt().coerceIn(45, 255), Color.red(c), Color.green(c), Color.blue(c))
     }
-    private fun getKeyHeightDp(): Int = when (getSharedPreferences("keyboard_prefs", Context.MODE_PRIVATE).getInt("key_height", 1)) { 0 -> 41; 2 -> 53; else -> 46 }
+    private fun getKeyHeightDp(): Int = cachedKeyHeightDp
     private fun updateShiftFast() {
         val p = activePalette ?: return
         for (i in 0 until letterKeys.size) { val (tv, baseCh) = letterKeys[i]; tv.text = transformChar(if (isShift) baseCh.uppercaseChar() else baseCh) }
@@ -257,10 +259,9 @@ class CustomKeyboardService : InputMethodService() {
     }
     private fun renderKeyboard() {
         touchRoot.removeAllViews(); overlayLayer.removeAllViews(); letterKeys.clear()
-        val prefs = getSharedPreferences("keyboard_prefs", Context.MODE_PRIVATE)
         val (palette, isDark, keyAlpha) = getActivePalette(); activePalette = palette
         val bgFile = File(filesDir, "custom_bg.jpg")
-        if (prefs.getInt("theme_mode", 0) == 6 && bgFile.exists()) {
+        if (cachedThemeMode == 6 && bgFile.exists()) {
             val bmp = BitmapFactory.decodeFile(bgFile.absolutePath)
             if (bmp != null) touchRoot.background = BitmapDrawable(resources, bmp) else touchRoot.setBackgroundColor(Color.parseColor(palette.bgRoot))
         } else touchRoot.setBackgroundColor(Color.parseColor(palette.bgRoot))
@@ -285,7 +286,7 @@ class CustomKeyboardService : InputMethodService() {
     }
     private fun createGestureSpaceKey(palette: ThemePalette, kHeight: Int, alphaPct: Int): TextView {
         val tv = buildBaseTextView("espacio", 4.5f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 15f, kHeight, alphaPct)
-        val handler = Handler(Looper.getMainLooper())
+        val handler = mainHandler
         val stepPx = dp(11).toFloat(); var startX = 0f; var lastStepX = 0f; var movedCursor = false; var pickerShown = false
         val pickerTask = Runnable { if (!movedCursor) { pickerShown = true; try { (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker() } catch (_: Exception) {} } }
         tv.tag = object : KeyActionHandler {
@@ -382,7 +383,7 @@ class CustomKeyboardService : InputMethodService() {
     private fun addLetterKey(parent: LinearLayout, baseCh: Char, palette: ThemePalette, kHeight: Int, isDark: Boolean, alphaPct: Int) {
         val tvKey = buildBaseTextView(transformChar(if (isShift) baseCh.uppercaseChar() else baseCh), 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 21f, kHeight, alphaPct)
         letterKeys.add(Pair(tvKey, baseCh))
-        val handler = Handler(Looper.getMainLooper())
+        val handler = mainHandler
         var popupActive = false; var selectedIdx = 0; var styledOptions: List<String> = emptyList(); var pillViews: List<TextView> = emptyList(); var committedLen = 0
         val longPressTask = Runnable {
             val rawAlts = longPressMap[baseCh]
@@ -464,7 +465,7 @@ class CustomKeyboardService : InputMethodService() {
     }
     private fun createBackspaceKey(palette: ThemePalette, kHeight: Int, alphaPct: Int): TextView {
         val tv = buildBaseTextView("\u232B", 1.4f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 18f, kHeight, alphaPct)
-        val handler = Handler(Looper.getMainLooper())
+        val handler = mainHandler
         val wordStepPx = dp(24).toFloat(); var startX = 0f; var lastWordX = 0f; var swipeDeleting = false
         val deleteLoop = object : Runnable { override fun run() { if (!swipeDeleting) { performDelete(); handler.postDelayed(this, 55) } } }
         tv.tag = object : KeyActionHandler {
@@ -501,7 +502,7 @@ class CustomKeyboardService : InputMethodService() {
     }
     private fun createInstantKey(label: CharSequence, weight: Float, bgHex: String, shadowHex: String, pressedHex: String, textColorHex: String, textSizeSp: Float, heightDp: Int, alphaPct: Int, soundType: Int, onDown: () -> Unit, onLong: (() -> Unit)? = null): TextView {
         val tv = buildBaseTextView(label, weight, bgHex, shadowHex, pressedHex, textColorHex, textSizeSp, heightDp, alphaPct)
-        val handler = Handler(Looper.getMainLooper()); var longTriggered = false
+        val handler = mainHandler; var longTriggered = false
         val lpTask = Runnable { longTriggered = true; onLong?.invoke() }
         tv.tag = object : KeyActionHandler {
             override fun onPointerDown(view: View, rawX: Float) { longTriggered = false; view.isPressed = true; playSound(soundType); if (onLong != null) handler.postDelayed(lpTask, 350) else onDown() }
@@ -517,7 +518,7 @@ class CustomKeyboardService : InputMethodService() {
         val pressLayer = LayerDrawable(arrayOf(shadow, topPress)).apply { setLayerInset(1, 0, dp(1), 0, 0) }
         val states = StateListDrawable().apply { addState(intArrayOf(android.R.attr.state_pressed), pressLayer); addState(intArrayOf(), normLayer) }
         return TextView(this).apply {
-            text = label; textSize = textSizeSp; typeface = Typeface.SANS_SERIF; setTextColor(Color.parseColor(textColorHex)); background = states; gravity = Gravity.CENTER; includeFontPadding = false; setPadding(0, 0, 0, 0)
+            text = label; textSize = textSizeSp; typeface = Typeface.SANS_SERIF; setTextColor(Color.parseColor(textColorHex)); background = states; gravity = Gravity.CENTER; includeFontPadding = false; isSoundEffectsEnabled = false; setPadding(0, 0, 0, 0)
             layoutParams = LinearLayout.LayoutParams(0, dp(heightDp), weight).apply { setMargins(dp(2), dp(4), dp(2), dp(4)) }
         }
     }
