@@ -1031,16 +1031,27 @@ class CustomKeyboardService : InputMethodService() {
         }
     }
 
-    private fun transformChar(c: Char): String = when (currentFontMode) {
-        1 -> boldMap[c] ?: c.toString()
-        2 -> scriptMap[c] ?: c.toString()
-        3 -> monoMap[c] ?: c.toString()
-        4 -> doubleMap[c] ?: c.toString()
-        5 -> frakturMap[c] ?: c.toString()
-        6 -> sansBoldMap[c] ?: c.toString()
-        7 -> sansItalicMap[c] ?: c.toString()
-        8 -> circledMap[c] ?: c.toString()
-        else -> c.toString()
+    private fun styleSingle(ch: Char): String = when (currentFontMode) {
+        1 -> boldMap[ch] ?: ch.toString()
+        2 -> scriptMap[ch] ?: ch.toString()
+        3 -> monoMap[ch] ?: ch.toString()
+        4 -> doubleMap[ch] ?: ch.toString()
+        5 -> frakturMap[ch] ?: ch.toString()
+        6 -> sansBoldMap[ch] ?: ch.toString()
+        7 -> sansItalicMap[ch] ?: ch.toString()
+        8 -> circledMap[ch] ?: ch.toString()
+        else -> ch.toString()
+    }
+
+    private fun transformChar(c: Char): String {
+        if (currentFontMode == 0) return c.toString()
+        val direct = styleSingle(c)
+        if (direct != c.toString()) return direct
+        val nfd = java.text.Normalizer.normalize(c.toString(), java.text.Normalizer.Form.NFD)
+        if (nfd.length > 1) {
+            return styleSingle(nfd[0]) + nfd.substring(1)
+        }
+        return c.toString()
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
