@@ -38,7 +38,7 @@ class SettingsActivity : AppCompatActivity() {
         }
 
         root.addView(TextView(this).apply {
-            text = "Teclado iOS Custom"
+            text = "LaraClicks"
             textSize = 28f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#000000"))
