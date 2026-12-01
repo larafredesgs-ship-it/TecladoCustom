@@ -212,6 +212,15 @@ class CustomKeyboardService : InputMethodService() {
         }
     }
 
+    override fun onWindowShown() {
+        super.onWindowShown()
+        refreshCache()
+        reloadSounds()
+        if (::canvasView.isInitialized) {
+            renderKeyboard()
+        }
+    }
+
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         refreshCache()
@@ -442,6 +451,7 @@ class CustomKeyboardService : InputMethodService() {
         )
 
         fun configure(palette: ThemePalette, isDark: Boolean, alphaPct: Int, keyHeightDp: Int) {
+            post { requestLayout(); invalidate() }
             pal = palette
             darkTheme = isDark
             alphaPercent = alphaPct
