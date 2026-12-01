@@ -3,12 +3,14 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <application
         android:allowBackup="true"
-        android:label="Teclado Custom"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:label="ClickType Teclado"
         android:theme="@style/Theme.AppCompat.DayNight.DarkActionBar">
 
         <activity
             android:name=".SettingsActivity"
-            android:label="Ajustes Teclado Custom"
+            android:label="ClickType Teclado"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -18,7 +20,7 @@
 
         <service
             android:name=".CustomKeyboardService"
-            android:label="Teclado Custom"
+            android:label="ClickType Teclado"
             android:permission="android.permission.BIND_INPUT_METHOD"
             android:exported="true">
             <intent-filter>
