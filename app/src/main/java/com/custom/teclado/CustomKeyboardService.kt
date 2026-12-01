@@ -711,24 +711,41 @@ class CustomKeyboardService : InputMethodService() {
         return tv
     }
     private fun buildBaseTextView(label: CharSequence, weight: Float, bgHex: String, shadowHex: String, pressedHex: String, textColorHex: String, textSizeSp: Float, heightDp: Int, alphaPct: Int): TextView {
-        val shadow = GradientDrawable().apply { setColor(applyAlpha(shadowHex, alphaPct)); cornerRadius = cachedRadiusPx }
-        val topNorm = GradientDrawable().apply { setColor(applyAlpha(bgHex, alphaPct)); cornerRadius = cachedRadiusPx; if (cachedNeonBorder) activePalette?.let { setStroke(dp(1), Color.parseColor(it.accent)) } }
-        val normLayer = LayerDrawable(arrayOf(shadow, topNorm)).apply { setLayerInset(1, 0, 0, 0, dp(1)) }
-        val topPress = GradientDrawable().apply { setColor(applyAlpha(pressedHex, alphaPct)); cornerRadius = cachedRadiusPx }
-        val pressLayer = LayerDrawable(arrayOf(shadow, topPress)).apply { setLayerInset(1, 0, dp(1), 0, 0) }
-        val states = StateListDrawable().apply { addState(intArrayOf(android.R.attr.state_pressed), pressLayer); addState(intArrayOf(), normLayer) }
+        val strokeColor = if (cachedNeonBorder) activePalette?.let { Color.parseColor(it.accent) } ?: 0 else 0
+        val normGd = GradientDrawable().apply {
+            setColor(applyAlpha(bgHex, alphaPct))
+            cornerRadius = cachedRadiusPx
+            if (strokeColor != 0) setStroke(dp(1), strokeColor)
+        }
+        val pressGd = GradientDrawable().apply {
+            setColor(applyAlpha(pressedHex, alphaPct))
+            cornerRadius = cachedRadiusPx
+            if (strokeColor != 0) setStroke(dp(1), strokeColor)
+        }
+        val states = StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_pressed), pressGd)
+            addState(intArrayOf(), normGd)
+        }
         return TextView(this).apply {
-            text = label; textSize = textSizeSp; typeface = Typeface.SANS_SERIF; setTextColor(Color.parseColor(textColorHex)); background = states; gravity = Gravity.CENTER; includeFontPadding = false; isSoundEffectsEnabled = false; setPadding(0, 0, 0, 0)
+            text = label; textSize = textSizeSp; typeface = Typeface.SANS_SERIF
+            setTextColor(Color.parseColor(textColorHex)); background = states
+            gravity = Gravity.CENTER; includeFontPadding = false; isSoundEffectsEnabled = false
+            setPadding(0, 0, 0, 0)
             layoutParams = LinearLayout.LayoutParams(0, dp(heightDp), weight).apply { setMargins(dp(2), dp(4), dp(2), dp(4)) }
         }
     }
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
     private fun playSound(type: Int) {
         if (!prefSoundEnabled || prefSoundVol <= 0f) return
-        val sid = when (type) { 1 -> if (spaceSoundId != 0) spaceSoundId else clickSoundId; 2 -> if (deleteSoundId != 0) deleteSoundId else clickSoundId; else -> clickSoundId }
+        val sid = when (type) {
+            1 -> if (spaceSoundId != 0) spaceSoundId else clickSoundId
+            2 -> if (deleteSoundId != 0) deleteSoundId else clickSoundId
+            else -> clickSoundId
+        }
         if (sid != 0) {
             val vol = prefSoundVol
-            audioHandler.post { soundPool.play(sid, vol, vol, 1, 0, 1f) }
+            val prio = when (type) { 2 -> 4; 1 -> 3; else -> 2 }
+            audioHandler.post { soundPool.play(sid, vol, vol, prio, 0, 1.0f) }
         }
     }
     private fun transformChar(c: Char): String = when (currentFontMode) {
@@ -742,5 +759,10 @@ class CustomKeyboardService : InputMethodService() {
         8 -> circledMap[c] ?: c.toString()
         else -> c.toString()
     }
+    override fun onFinishInputView(finishingInput: Boolean) {
+        mainHandler.removeCallbacksAndMessages(null)
+        super.onFinishInputView(finishingInput)
+    }
+
     override fun onDestroy() { (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)?.let { cm -> clipListener?.let { cm.removePrimaryClipChangedListener(it) } }; audioThread.quitSafely(); soundPool.release(); super.onDestroy() }
 }
