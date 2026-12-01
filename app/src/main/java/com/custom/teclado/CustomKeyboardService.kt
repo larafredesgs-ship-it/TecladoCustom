@@ -220,7 +220,25 @@ class CustomKeyboardService : InputMethodService() {
     override fun onFinishInputView(finishingInput: Boolean) {
         mainHandler.removeCallbacksAndMessages(null)
         clearOverlay()
+        currentLayer = 0
+        isShift = false
+        if (::panelContainer.isInitialized) {
+            panelContainer.removeAllViews()
+            panelContainer.visibility = View.GONE
+        }
+        if (::canvasView.isInitialized) {
+            canvasView.visibility = View.VISIBLE
+        }
         super.onFinishInputView(finishingInput)
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_MODERATE) {
+            cachedBgDrawable = null
+            cachedBgTime = -1L
+            if (::panelContainer.isInitialized) panelContainer.removeAllViews()
+        }
     }
 
     override fun onCreateInputView(): View {
