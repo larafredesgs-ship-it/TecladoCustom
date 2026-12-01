@@ -296,8 +296,7 @@ class CustomKeyboardService : InputMethodService() {
             4 -> { renderClipboardPanel(palette, kHeight, keyAlpha); return }
         }
         val bottomRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(2), 0, 0) }
-        bottomRow.addView(createInstantKey(if (currentLayer == 0) "123" else "ABC", 1.3f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 15f, kHeight, keyAlpha, 1, onDown = { currentLayer = if (currentLayer == 0) 1 else 0; renderKeyboard() }))
-        bottomRow.addView(createInstantKey("\uD83D\uDE0A", 1.1f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 17f, kHeight, keyAlpha, 1, onDown = { currentLayer = 3; renderKeyboard() }))
+        bottomRow.addView(createInstantKey(if (currentLayer == 0) "123" else "ABC", 1.6f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 15f, kHeight, keyAlpha, 1, onDown = { currentLayer = if (currentLayer == 0) 1 else 0; renderKeyboard() }))
         val fontLabels = listOf(
             "Aa",
             String(Character.toChars(0x1D400)) + String(Character.toChars(0x1D41A)),
@@ -309,7 +308,7 @@ class CustomKeyboardService : InputMethodService() {
             String(Character.toChars(0x1D608)) + String(Character.toChars(0x1D622)),
             "\u24B6\u24D0"
         )
-        bottomRow.addView(createInstantKey(fontLabels[currentFontMode], 1.1f, if (currentFontMode == 0) palette.bgAction else palette.accent, palette.bgKeyShadow, palette.bgActionPressed, if (currentFontMode == 0) palette.textPrimary else palette.accentText, 14f, kHeight, keyAlpha, 1, onDown = { currentFontMode = (currentFontMode + 1) % 9; renderKeyboard() }))
+        bottomRow.addView(createInstantKey(fontLabels[currentFontMode], 1.4f, if (currentFontMode == 0) palette.bgAction else palette.accent, palette.bgKeyShadow, palette.bgActionPressed, if (currentFontMode == 0) palette.textPrimary else palette.accentText, 14f, kHeight, keyAlpha, 1, onDown = { currentFontMode = (currentFontMode + 1) % 9; renderKeyboard() }))
         bottomRow.addView(createGestureSpaceKey(palette, kHeight, keyAlpha))
         bottomRow.addView(createInstantKey("intro", 2.0f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 15f, kHeight, keyAlpha, 1, onDown = { overlayLayer.removeAllViews(); sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER) }))
         touchRoot.addView(bottomRow)
@@ -345,7 +344,23 @@ class CustomKeyboardService : InputMethodService() {
             catRow.addView(tab)
         }
         touchRoot.addView(catRow)
-        val scroll = ScrollView(this).apply { layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, panelHeight) }
+        var swipeStartX = 0f; var swipeStartY = 0f
+        val scroll = object : ScrollView(this) {
+            override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> { swipeStartX = ev.x; swipeStartY = ev.y }
+                    MotionEvent.ACTION_UP -> {
+                        val dx = ev.x - swipeStartX; val dy = ev.y - swipeStartY
+                        if (abs(dx) > dp(52) && abs(dx) > abs(dy) * 1.4f) {
+                            val total = emojiCategories.size
+                            currentEmojiCat = if (dx < 0) (currentEmojiCat + 1) % total else (currentEmojiCat - 1 + total) % total
+                            playSound(1); renderKeyboard(); return true
+                        }
+                    }
+                }
+                return super.dispatchTouchEvent(ev)
+            }
+        }.apply { layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, panelHeight) }
         val gridContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(4), dp(2), dp(4), dp(4)) }
         val emojis = emojiCategories[currentEmojiCat].second
         for (rowIdx in emojis.indices step 8) {
@@ -370,7 +385,23 @@ class CustomKeyboardService : InputMethodService() {
     }
     private fun renderClipboardPanel(palette: ThemePalette, kHeight: Int, keyAlpha: Int) {
         val panelHeight = dp(kHeight * 3 + 30)
-        val scroll = ScrollView(this).apply { layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, panelHeight) }
+        var swipeStartX = 0f; var swipeStartY = 0f
+        val scroll = object : ScrollView(this) {
+            override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> { swipeStartX = ev.x; swipeStartY = ev.y }
+                    MotionEvent.ACTION_UP -> {
+                        val dx = ev.x - swipeStartX; val dy = ev.y - swipeStartY
+                        if (abs(dx) > dp(52) && abs(dx) > abs(dy) * 1.4f) {
+                            val total = emojiCategories.size
+                            currentEmojiCat = if (dx < 0) (currentEmojiCat + 1) % total else (currentEmojiCat - 1 + total) % total
+                            playSound(1); renderKeyboard(); return true
+                        }
+                    }
+                }
+                return super.dispatchTouchEvent(ev)
+            }
+        }.apply { layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, panelHeight) }
         val listLayout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(4), dp(2), dp(4), dp(4)) }
         val ordered = clipboardHistory.sortedByDescending { pinnedClips.contains(it) }
         if (ordered.isEmpty()) {

@@ -3,6 +3,7 @@ package com.custom.teclado
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
@@ -26,7 +27,7 @@ class SettingsActivity : Activity() {
         super.onCreate(savedInstanceState)
         val prefs = getSharedPreferences("keyboard_prefs", Context.MODE_PRIVATE)
 
-        val scroll = ScrollView(this).apply { setBackgroundColor(Color.parseColor("#121214")) }
+        val scroll = ScrollView(this).apply { setBackgroundColor(Color.parseColor("#F2F2F7")) }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(24), dp(18), dp(32))
@@ -38,16 +39,16 @@ class SettingsActivity : Activity() {
             text = "LaraClicks - Personalizacion"
             textSize = 22f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.WHITE)
+            setTextColor(Color.parseColor("#1C1C1E"))
             setPadding(0, 0, 0, dp(16))
         })
 
         val setupCard = createCard()
         setupCard.addView(sectionTitle("1. Activacion del Teclado"))
-        setupCard.addView(actionButton("Activar en Ajustes del Sistema", "#0A84FF") {
+        setupCard.addView(actionButton("Activar en Ajustes del Sistema", "#007AFF") {
             startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
         })
-        setupCard.addView(actionButton("Seleccionar LaraClicks como Principal", "#30D158") {
+        setupCard.addView(actionButton("Seleccionar LaraClicks como Principal", "#34C759") {
             (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker()
         })
         root.addView(setupCard)
@@ -78,7 +79,8 @@ class SettingsActivity : Activity() {
             val rb = RadioButton(this).apply {
                 this.id = 1000 + id
                 text = label
-                setTextColor(Color.WHITE)
+                setTextColor(Color.parseColor("#1C1C1E"))
+                buttonTintList = ColorStateList.valueOf(Color.parseColor("#007AFF"))
                 textSize = 15f
                 setPadding(dp(8), dp(6), dp(8), dp(6))
             }
@@ -92,7 +94,7 @@ class SettingsActivity : Activity() {
 
         val neonSwitch = Switch(this).apply {
             text = "Borde neon iluminado en teclas"
-            setTextColor(Color.WHITE)
+            setTextColor(Color.parseColor("#1C1C1E"))
             textSize = 15f
             isChecked = prefs.getBoolean("neon_border", false)
             setPadding(0, dp(12), 0, dp(8))
@@ -104,7 +106,7 @@ class SettingsActivity : Activity() {
 
         themeCard.addView(TextView(this).apply {
             text = "Colores para modo 'Color Personalizado (Hex)':"
-            setTextColor(Color.LTGRAY)
+            setTextColor(Color.parseColor("#3A3A3C"))
             textSize = 13f
             setPadding(0, dp(8), 0, dp(4))
         })
@@ -116,7 +118,7 @@ class SettingsActivity : Activity() {
         themeCard.addView(etKey)
         themeCard.addView(etAcc)
 
-        themeCard.addView(actionButton("Guardar Colores Personalizados", "#5E5CE6") {
+        themeCard.addView(actionButton("Guardar Colores Personalizados", "#5856D6") {
             val bg = sanitizeHex(etBg.text.toString(), "#121212")
             val ky = sanitizeHex(etKey.text.toString(), "#262626")
             val ac = sanitizeHex(etAcc.text.toString(), "#00E5FF")
@@ -130,14 +132,14 @@ class SettingsActivity : Activity() {
             Toast.makeText(this, "Colores aplicados", Toast.LENGTH_SHORT).show()
         })
 
-        themeCard.addView(actionButton("Elegir Imagen de Fondo (Galeria)", "#FF9F0A") {
+        themeCard.addView(actionButton("Elegir Imagen de Fondo (Galeria)", "#FF9500") {
             val i = Intent(Intent.ACTION_PICK).apply { type = "image/*" }
             startActivityForResult(i, PICK_IMAGE)
         })
 
         themeCard.addView(TextView(this).apply {
             text = "Transparencia de teclas sobre foto: ${prefs.getInt("key_alpha", 85)}%"
-            setTextColor(Color.LTGRAY)
+            setTextColor(Color.parseColor("#3A3A3C"))
             setPadding(0, dp(10), 0, dp(4))
         })
         val alphaSeek = SeekBar(this).apply {
@@ -183,7 +185,7 @@ class SettingsActivity : Activity() {
 
         val soundSwitch = Switch(this).apply {
             text = "Sonido al pulsar teclas"
-            setTextColor(Color.WHITE)
+            setTextColor(Color.parseColor("#1C1C1E"))
             isChecked = prefs.getBoolean("sound_enabled", true)
             setPadding(0, dp(10), 0, dp(6))
             setOnCheckedChangeListener { _, isChecked -> prefs.edit().putBoolean("sound_enabled", isChecked).apply() }
@@ -201,7 +203,7 @@ class SettingsActivity : Activity() {
         }
         shapeCard.addView(volSeek)
 
-        shapeCard.addView(actionButton("Subir Audio Personalizado (.mp3 / .ogg)", "#64D2FF") {
+        shapeCard.addView(actionButton("Subir Audio Personalizado (.mp3 / .ogg)", "#007AFF") {
             val i = Intent(Intent.ACTION_GET_CONTENT).apply { type = "audio/*" }
             startActivityForResult(i, PICK_AUDIO)
         })
@@ -209,9 +211,13 @@ class SettingsActivity : Activity() {
 
         val testInput = EditText(this).apply {
             hint = "Toca aqui para probar tu teclado..."
-            setHintTextColor(Color.GRAY)
-            setTextColor(Color.WHITE)
-            setBackgroundColor(Color.parseColor("#1C1C1E"))
+            setHintTextColor(Color.parseColor("#8E8E93"))
+            setTextColor(Color.parseColor("#1C1C1E"))
+            background = GradientDrawable().apply {
+                setColor(Color.WHITE)
+                cornerRadius = dp(12).toFloat()
+                setStroke(dp(1), Color.parseColor("#D1D1D6"))
+            }
             setPadding(dp(14), dp(14), dp(14), dp(14))
         }
         root.addView(testInput)
@@ -225,10 +231,14 @@ class SettingsActivity : Activity() {
     private fun hexInput(hintTxt: String, initial: String): EditText = EditText(this).apply {
         hint = hintTxt
         setText(initial)
-        setHintTextColor(Color.GRAY)
-        setTextColor(Color.WHITE)
+        setHintTextColor(Color.parseColor("#8E8E93"))
+        setTextColor(Color.parseColor("#1C1C1E"))
         textSize = 14f
-        setBackgroundColor(Color.parseColor("#2C2C2E"))
+        background = GradientDrawable().apply {
+            setColor(Color.parseColor("#F2F2F7"))
+            cornerRadius = dp(8).toFloat()
+            setStroke(dp(1), Color.parseColor("#D1D1D6"))
+        }
         setPadding(dp(10), dp(8), dp(10), dp(8))
         layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             setMargins(0, dp(3), 0, dp(3))
@@ -261,8 +271,9 @@ class SettingsActivity : Activity() {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(14), dp(14), dp(14), dp(14))
         background = GradientDrawable().apply {
-            setColor(Color.parseColor("#1C1C1E"))
+            setColor(Color.WHITE)
             cornerRadius = dp(14).toFloat()
+            setStroke(dp(1), Color.parseColor("#E5E5EA"))
         }
         layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             setMargins(0, 0, 0, dp(14))
@@ -273,7 +284,7 @@ class SettingsActivity : Activity() {
         text = txt
         textSize = 16f
         typeface = Typeface.DEFAULT_BOLD
-        setTextColor(Color.parseColor("#0A84FF"))
+        setTextColor(Color.parseColor("#007AFF"))
         setPadding(0, 0, 0, dp(8))
     }
 
