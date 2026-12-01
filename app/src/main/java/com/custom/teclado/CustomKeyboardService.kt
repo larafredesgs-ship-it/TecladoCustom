@@ -383,6 +383,7 @@ class CustomKeyboardService : InputMethodService() {
         inner class PointerState(
             val key: CanvasKey,
             val startX: Float,
+            val wasShift: Boolean = false,
             var lastX: Float,
             var isSpaceTrackpad: Boolean = false,
             var isBackSwipe: Boolean = false,
@@ -606,7 +607,7 @@ class CustomKeyboardService : InputMethodService() {
 
         private fun handleKeyDown(pid: Int, k: CanvasKey, x: Float) {
             playSound(k.soundType)
-            val st = PointerState(k, x, x)
+            val st = PointerState(k, x, x, wasShift = isShift)
             activeTouch[pid] = st
 
             when (k.id) {
@@ -666,7 +667,10 @@ class CustomKeyboardService : InputMethodService() {
                 st.popupActive = true
                 st.selectedAltIdx = 0
                 st.styledOptions = alts.map { item ->
-                    if (item.length == 1 && item[0].isLetter()) transformChar(if (isShift) item[0].uppercaseChar() else item[0]) else item
+                    if (item.length == 1 && item[0].isLetter()) {
+                        val targetCh = if (st.wasShift) item[0].uppercaseChar() else item[0]
+                        transformChar(targetCh)
+                    } else item
                 }
                 st.pillViews = showAlternativesOverlay(k.rect, st.styledOptions, p, darkTheme)
             }
