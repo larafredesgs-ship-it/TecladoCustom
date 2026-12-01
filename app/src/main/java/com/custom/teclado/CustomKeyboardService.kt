@@ -63,6 +63,8 @@ class CustomKeyboardService : InputMethodService() {
         'c' to listOf("'", "ç", "ć", "č"), 'v' to listOf(":"), 'b' to listOf(";"),
         'n' to listOf("!", "¡", "ń"), 'm' to listOf("?", "¿")
     )
+    private fun styledDigits(zeroBase: Int): Map<Char, String> =
+        (0..9).associate { ('0'.code + it).toChar() to String(Character.toChars(zeroBase + it)) }
     private fun styledAlphabet(base: Int, capBase: Int): Map<Char, String> {
         val m = mutableMapOf<Char, String>()
         for (i in 0 until 26) {
@@ -71,9 +73,9 @@ class CustomKeyboardService : InputMethodService() {
         }
         return m
     }
-    private val boldMap by lazy { styledAlphabet(0x1D41A, 0x1D400) + mapOf('ñ' to "\uD835\uDC27\u0303", 'Ñ' to "\uD835\uDC0D\u0303") }
+    private val boldMap by lazy { styledAlphabet(0x1D41A, 0x1D400) + styledDigits(0x1D7CE) + mapOf('ñ' to "\uD835\uDC27\u0303", 'Ñ' to "\uD835\uDC0D\u0303") }
     private val scriptMap by lazy { styledAlphabet(0x1D4B6, 0x1D49C) + mapOf('e' to "\u212F", 'g' to "\u210A", 'o' to "\u2134", 'B' to "\u212C", 'E' to "\u2130", 'F' to "\u2131", 'H' to "\u210B", 'I' to "\u2110", 'L' to "\u2112", 'M' to "\u2133", 'R' to "\u211B", 'ñ' to "\uD835\uDCC3\u0303", 'Ñ' to "\uD835\uDCA9\u0303") }
-    private val monoMap by lazy { styledAlphabet(0x1D68A, 0x1D670) + mapOf('ñ' to "\uD835\uDE97\u0303", 'Ñ' to "\uD835\uDE7D\u0303") }
+    private val monoMap by lazy { styledAlphabet(0x1D68A, 0x1D670) + styledDigits(0x1D7F6) + mapOf('ñ' to "\uD835\uDE97\u0303", 'Ñ' to "\uD835\uDE7D\u0303") }
     override fun onCreate() {
         super.onCreate()
         val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
@@ -389,7 +391,7 @@ class CustomKeyboardService : InputMethodService() {
             val rawAlts = longPressMap[baseCh]
             if (!rawAlts.isNullOrEmpty()) {
                 popupActive = true; selectedIdx = 0
-                styledOptions = rawAlts.map { s -> if (s.length == 1 && s[0].isLetter()) transformChar(if (isShift) s[0].uppercaseChar() else s[0]) else s }
+                styledOptions = rawAlts.map { s -> if (s.length == 1) transformChar(if (isShift && s[0].isLetter()) s[0].uppercaseChar() else s[0]) else s }
                 pillViews = showAlternativesOverlay(tvKey, styledOptions, palette, isDark)
             }
         }
@@ -444,7 +446,7 @@ class CustomKeyboardService : InputMethodService() {
     private fun renderNumbers(palette: ThemePalette, kHeight: Int, alphaPct: Int) {
         for (r in listOf(listOf("1","2","3","4","5","6","7","8","9","0"), listOf("-","/",":",";","(",")","$","&","@","\""))) {
             val rowLayout = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            for (sym in r) rowLayout.addView(createInstantKey(sym, 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 21f, kHeight, alphaPct, 0, onDown = { currentInputConnection?.commitText(sym, 1) }))
+            for (sym in r) { val disp = transformChar(sym[0]); rowLayout.addView(createInstantKey(disp, 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 21f, kHeight, alphaPct, 0, onDown = { currentInputConnection?.commitText(transformChar(sym[0]), 1) })) }
             touchRoot.addView(rowLayout)
         }
         val row3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -455,7 +457,7 @@ class CustomKeyboardService : InputMethodService() {
     private fun renderSymbols(palette: ThemePalette, kHeight: Int, alphaPct: Int) {
         for (r in listOf(listOf("[","]","{","}","#","%","^","*","+","="), listOf("_","\\","|","~","<",">","€","£","¥","•"))) {
             val rowLayout = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            for (sym in r) rowLayout.addView(createInstantKey(sym, 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 21f, kHeight, alphaPct, 0, onDown = { currentInputConnection?.commitText(sym, 1) }))
+            for (sym in r) { val disp = transformChar(sym[0]); rowLayout.addView(createInstantKey(disp, 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 21f, kHeight, alphaPct, 0, onDown = { currentInputConnection?.commitText(transformChar(sym[0]), 1) })) }
             touchRoot.addView(rowLayout)
         }
         val row3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
