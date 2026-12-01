@@ -73,9 +73,15 @@ class CustomKeyboardService : InputMethodService() {
         }
         return m
     }
-    private val boldMap by lazy { styledAlphabet(0x1D41A, 0x1D400) + styledDigits(0x1D7CE) + mapOf('ñ' to "\uD835\uDC27\u0303", 'Ñ' to "\uD835\uDC0D\u0303") }
-    private val scriptMap by lazy { styledAlphabet(0x1D4B6, 0x1D49C) + mapOf('e' to "\u212F", 'g' to "\u210A", 'o' to "\u2134", 'B' to "\u212C", 'E' to "\u2130", 'F' to "\u2131", 'H' to "\u210B", 'I' to "\u2110", 'L' to "\u2112", 'M' to "\u2133", 'R' to "\u211B", 'ñ' to "\uD835\uDCC3\u0303", 'Ñ' to "\uD835\uDCA9\u0303") }
-    private val monoMap by lazy { styledAlphabet(0x1D68A, 0x1D670) + styledDigits(0x1D7F6) + mapOf('ñ' to "\uD835\uDE97\u0303", 'Ñ' to "\uD835\uDE7D\u0303") }
+    private val boldMap by lazy { styledAlphabet(0x1D41A, 0x1D400) + styledDigits(0x1D7CE) + mapOf('ñ' to String(Character.toChars(0x1D427)) + "\u0303", 'Ñ' to String(Character.toChars(0x1D40D)) + "\u0303") }
+    private val scriptMap by lazy { styledAlphabet(0x1D4B6, 0x1D49C) + mapOf('e' to "\u212F", 'g' to "\u210A", 'o' to "\u2134", 'B' to "\u212C", 'E' to "\u2130", 'F' to "\u2131", 'H' to "\u210B", 'I' to "\u2110", 'L' to "\u2112", 'M' to "\u2133", 'R' to "\u211B", 'ñ' to String(Character.toChars(0x1D4C3)) + "\u0303", 'Ñ' to String(Character.toChars(0x1D4A9)) + "\u0303") }
+    private val monoMap by lazy { styledAlphabet(0x1D68A, 0x1D670) + styledDigits(0x1D7F6) + mapOf('ñ' to String(Character.toChars(0x1D697)) + "\u0303", 'Ñ' to String(Character.toChars(0x1D67D)) + "\u0303") }
+    private val doubleMap by lazy { styledAlphabet(0x1D552, 0x1D538) + styledDigits(0x1D7D8) + mapOf('C' to "\u2102", 'H' to "\u210D", 'N' to "\u2115", 'P' to "\u2119", 'Q' to "\u211A", 'R' to "\u211D", 'Z' to "\u2124", 'ñ' to String(Character.toChars(0x1D55F)) + "\u0303", 'Ñ' to "\u2115\u0303") }
+    private val frakturMap by lazy { styledAlphabet(0x1D586, 0x1D56C) + mapOf('ñ' to String(Character.toChars(0x1D593)) + "\u0303", 'Ñ' to String(Character.toChars(0x1D579)) + "\u0303") }
+    private val sansBoldMap by lazy { styledAlphabet(0x1D5EE, 0x1D5D4) + styledDigits(0x1D7EC) + mapOf('ñ' to String(Character.toChars(0x1D5FB)) + "\u0303", 'Ñ' to String(Character.toChars(0x1D5E1)) + "\u0303") }
+    private val sansItalicMap by lazy { styledAlphabet(0x1D622, 0x1D608) + mapOf('ñ' to String(Character.toChars(0x1D62F)) + "\u0303", 'Ñ' to String(Character.toChars(0x1D615)) + "\u0303") }
+    private val circledMap by lazy { styledAlphabet(0x24D0, 0x24B6) + mapOf('0' to "\u24EA", 'ñ' to "\u24DD\u0303", 'Ñ' to "\u24C3\u0303") + (1..9).associate { ('0'.code + it).toChar() to String(Character.toChars(0x2460 + it - 1)) } }
+
     override fun onCreate() {
         super.onCreate()
         val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
@@ -280,8 +286,18 @@ class CustomKeyboardService : InputMethodService() {
         val bottomRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(2), 0, 0) }
         bottomRow.addView(createInstantKey(if (currentLayer == 0) "123" else "ABC", 1.3f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 15f, kHeight, keyAlpha, 1, onDown = { currentLayer = if (currentLayer == 0) 1 else 0; renderKeyboard() }))
         bottomRow.addView(createInstantKey("\uD83D\uDE0A", 1.1f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 17f, kHeight, keyAlpha, 1, onDown = { currentLayer = 3; renderKeyboard() }))
-        val fontLabels = listOf("Aa", "\uD835\uDC00\uD835\uDC1A", "\uD835\uDC9C\uD835\uDCB6", "\uD835\uDE70\uD835\uDE8A")
-        bottomRow.addView(createInstantKey(fontLabels[currentFontMode], 1.1f, if (currentFontMode == 0) palette.bgAction else palette.accent, palette.bgKeyShadow, palette.bgActionPressed, if (currentFontMode == 0) palette.textPrimary else palette.accentText, 15f, kHeight, keyAlpha, 1, onDown = { currentFontMode = (currentFontMode + 1) % 4; renderKeyboard() }))
+        val fontLabels = listOf(
+            "Aa",
+            String(Character.toChars(0x1D400)) + String(Character.toChars(0x1D41A)),
+            String(Character.toChars(0x1D49C)) + String(Character.toChars(0x1D4B6)),
+            String(Character.toChars(0x1D670)) + String(Character.toChars(0x1D68A)),
+            String(Character.toChars(0x1D538)) + String(Character.toChars(0x1D552)),
+            String(Character.toChars(0x1D56C)) + String(Character.toChars(0x1D586)),
+            String(Character.toChars(0x1D5D4)) + String(Character.toChars(0x1D5EE)),
+            String(Character.toChars(0x1D608)) + String(Character.toChars(0x1D622)),
+            "\u24B6\u24D0"
+        )
+        bottomRow.addView(createInstantKey(fontLabels[currentFontMode], 1.1f, if (currentFontMode == 0) palette.bgAction else palette.accent, palette.bgKeyShadow, palette.bgActionPressed, if (currentFontMode == 0) palette.textPrimary else palette.accentText, 14f, kHeight, keyAlpha, 1, onDown = { currentFontMode = (currentFontMode + 1) % 9; renderKeyboard() }))
         bottomRow.addView(createGestureSpaceKey(palette, kHeight, keyAlpha))
         bottomRow.addView(createInstantKey("intro", 2.0f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 15f, kHeight, keyAlpha, 1, onDown = { overlayLayer.removeAllViews(); sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER) }))
         touchRoot.addView(bottomRow)
@@ -530,6 +546,16 @@ class CustomKeyboardService : InputMethodService() {
         val sid = when (type) { 1 -> if (spaceSoundId != 0) spaceSoundId else clickSoundId; 2 -> if (deleteSoundId != 0) deleteSoundId else clickSoundId; else -> clickSoundId }
         if (sid != 0) soundPool.play(sid, prefSoundVol, prefSoundVol, 1, 0, 1f)
     }
-    private fun transformChar(c: Char): String = when (currentFontMode) { 1 -> boldMap[c] ?: c.toString(); 2 -> scriptMap[c] ?: c.toString(); 3 -> monoMap[c] ?: c.toString(); else -> c.toString() }
+    private fun transformChar(c: Char): String = when (currentFontMode) {
+        1 -> boldMap[c] ?: c.toString()
+        2 -> scriptMap[c] ?: c.toString()
+        3 -> monoMap[c] ?: c.toString()
+        4 -> doubleMap[c] ?: c.toString()
+        5 -> frakturMap[c] ?: c.toString()
+        6 -> sansBoldMap[c] ?: c.toString()
+        7 -> sansItalicMap[c] ?: c.toString()
+        8 -> circledMap[c] ?: c.toString()
+        else -> c.toString()
+    }
     override fun onDestroy() { (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)?.let { cm -> clipListener?.let { cm.removePrimaryClipChangedListener(it) } }; soundPool.release(); super.onDestroy() }
 }
