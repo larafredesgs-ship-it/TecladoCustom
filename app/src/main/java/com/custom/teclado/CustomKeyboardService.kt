@@ -853,7 +853,7 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
                 "to_sym2" -> { currentLayer = 2; renderKeyboard() }
                 "to_sym1" -> { currentLayer = 1; renderKeyboard() }
                 "font_menu" -> pal?.let { showFontMenuOverlay(k.rect, it, darkTheme) }
-                "punct_l", "punct_r" -> {
+                "space", "punct_l", "punct_r" -> {
                     val preWord = currentInputConnection?.getTextBeforeCursor(28, 0)?.toString()?.takeLastWhile { it.isLetter() } ?: ""
                     applyAutoAccentBeforeSeparator()
                     if (lastAutoCorrectedFrom == null && preWord.isNotEmpty()) recordTypedWordForLearning(preWord)
@@ -1439,7 +1439,7 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
 
     private val quickTyposMap = mapOf(
         "hol" to "hola", "hla" to "hola", "hoal" to "hola",
-        "qie" to "que", "qe" to "que", "q" to "que",
+        "qie" to "que", "qe" to "que", "qu" to "que", "q" to "que",
         "porq" to "porque", "xq" to "porque", "pq" to "porque",
         "tmb" to "también", "tambien" to "también",
         "buens" to "buenas", "wenas" to "buenas",
