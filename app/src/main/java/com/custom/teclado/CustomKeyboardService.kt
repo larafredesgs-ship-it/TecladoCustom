@@ -71,9 +71,9 @@ class CustomKeyboardService : InputMethodService() {
         }
         return m
     }
-    private val boldMap by lazy { styledAlphabet(0x1D41A, 0x1D400) + mapOf('ñ' to "n\u0303", 'Ñ' to "N\u0303") }
-    private val scriptMap by lazy { styledAlphabet(0x1D4B6, 0x1D49C) + mapOf('e' to "\u212F", 'g' to "\u210A", 'o' to "\u2134", 'B' to "\u212C", 'E' to "\u2130", 'F' to "\u2131", 'H' to "\u210B", 'I' to "\u2110", 'L' to "\u2112", 'M' to "\u2133", 'R' to "\u211B", 'ñ' to "n\u0303", 'Ñ' to "N\u0303") }
-    private val monoMap by lazy { styledAlphabet(0x1D68A, 0x1D670) + mapOf('ñ' to "n\u0303", 'Ñ' to "N\u0303") }
+    private val boldMap by lazy { styledAlphabet(0x1D41A, 0x1D400) + mapOf('ñ' to "\uD835\uDC27\u0303", 'Ñ' to "\uD835\uDC0D\u0303") }
+    private val scriptMap by lazy { styledAlphabet(0x1D4B6, 0x1D49C) + mapOf('e' to "\u212F", 'g' to "\u210A", 'o' to "\u2134", 'B' to "\u212C", 'E' to "\u2130", 'F' to "\u2131", 'H' to "\u210B", 'I' to "\u2110", 'L' to "\u2112", 'M' to "\u2133", 'R' to "\u211B", 'ñ' to "\uD835\uDCC3\u0303", 'Ñ' to "\uD835\uDCA9\u0303") }
+    private val monoMap by lazy { styledAlphabet(0x1D68A, 0x1D670) + mapOf('ñ' to "\uD835\uDE97\u0303", 'Ñ' to "\uD835\uDE7D\u0303") }
     override fun onCreate() {
         super.onCreate()
         val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
