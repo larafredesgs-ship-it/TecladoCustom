@@ -302,6 +302,39 @@ class CustomKeyboardService : InputMethodService() {
         touchRoot.addView(bottomRow)
     }
 
+    
+    override fun onWindowShown() {
+        super.onWindowShown()
+        activePalette?.let { p ->
+            val isDark = p.bgRoot != "#D1D5DB" && p.bgRoot != "#F9D5E5"
+            syncSystemNavigationBar(Color.parseColor(p.bgRoot), isDark)
+        }
+    }
+
+    private fun syncSystemNavigationBar(bgColor: Int, isDark: Boolean) {
+        val win = window?.window ?: return
+        win.navigationBarColor = bgColor
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            win.isNavigationBarContrastEnforced = false
+        }
+        val decor = win.decorView
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            val mask = android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            decor.windowInsetsController?.setSystemBarsAppearance(if (isDark) 0 else mask, mask)
+        } else {
+            @Suppress("DEPRECATION")
+            var flags = decor.systemUiVisibility
+            @Suppress("DEPRECATION")
+            flags = if (isDark) {
+                flags and View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR.inv()
+            } else {
+                flags or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            }
+            @Suppress("DEPRECATION")
+            decor.systemUiVisibility = flags
+        }
+    }
+
     private fun renderLetters(palette: ThemePalette, kHeight: Int, isDark: Boolean, alphaPct: Int) {
         for (row in listOf("qwertyuiop", "asdfghjklñ")) {
             val rowLayout = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
