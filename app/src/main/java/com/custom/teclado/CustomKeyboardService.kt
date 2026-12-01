@@ -1505,8 +1505,10 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
 
     private fun applyAutoAccentBeforeSeparator() {
         val ic = currentInputConnection ?: return
-        val before = ic.getTextBeforeCursor(28, 0)?.toString() ?: return
+        val rawBefore = ic.getTextBeforeCursor(28, 0)?.toString() ?: return
+        val before = rawBefore.trimEnd()
         if (before.isEmpty() || !before.last().isLetter()) return
+        val trailingSpaces = rawBefore.length - before.length
         var start = before.length - 1
         while (start > 0 && before[start - 1].isLetter()) start--
         val rawWord = before.substring(start)
@@ -1530,8 +1532,8 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
             lastAutoCorrectedTo = null
             return
         }
-        ic.deleteSurroundingText(rawWord.length, 0)
-        ic.commitText(styledOut, 1)
+        ic.deleteSurroundingText(rawWord.length + trailingSpaces, 0)
+        ic.commitText(styledOut + " ".repeat(trailingSpaces), 1)
         lastAutoCorrectedFrom = rawWord
         lastAutoCorrectedTo = styledOut
     }
