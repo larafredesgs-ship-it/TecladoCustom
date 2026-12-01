@@ -778,9 +778,22 @@ class CustomKeyboardService : InputMethodService() {
 
             if (st.popupActive && st.pillViews.isNotEmpty()) {
                 val p = pal ?: return
-                val stepW = dp(36).coerceAtLeast(1)
-                val offsetIdx = ((curX - st.startX) / stepW).toInt()
-                val newIdx = offsetIdx.coerceIn(0, st.pillViews.size - 1)
+                val viewLoc = IntArray(2)
+                getLocationOnScreen(viewLoc)
+                val rawX = viewLoc[0] + curX
+                var newIdx = st.selectedAltIdx
+                val pillLoc = IntArray(2)
+                for (i in st.pillViews.indices) {
+                    st.pillViews[i].getLocationOnScreen(pillLoc)
+                    if (rawX >= pillLoc[0] && rawX <= pillLoc[0] + st.pillViews[i].width) {
+                        newIdx = i
+                        break
+                    }
+                }
+                val firstLoc = IntArray(2).also { st.pillViews.first().getLocationOnScreen(it) }
+                val lastLoc = IntArray(2).also { st.pillViews.last().getLocationOnScreen(it) }
+                if (rawX < firstLoc[0]) newIdx = 0
+                if (rawX > lastLoc[0] + st.pillViews.last().width) newIdx = st.pillViews.size - 1
                 if (newIdx != st.selectedAltIdx) {
                     st.selectedAltIdx = newIdx
                     for (i in st.pillViews.indices) {
@@ -832,7 +845,7 @@ class CustomKeyboardService : InputMethodService() {
                 text = options[i]
                 textSize = 22f
                 gravity = Gravity.CENTER
-                setPadding(dp(11), dp(5), dp(11), dp(5))
+                setPadding(dp(9), dp(5), dp(9), dp(5))
                 setTextColor(Color.parseColor(if (i == 0) palette.accentText else palette.textPrimary))
                 background = GradientDrawable().apply {
                     setColor(if (i == 0) Color.parseColor(palette.accent) else Color.TRANSPARENT)
@@ -844,7 +857,12 @@ class CustomKeyboardService : InputMethodService() {
         }
         strip.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
         val totalW = rootContainer.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
-        val leftX = (anchorRect.centerX().toInt() - strip.measuredWidth / 2).coerceIn(dp(6), (totalW - strip.measuredWidth - dp(6)).coerceAtLeast(dp(6)))
+        val isRightHalf = anchorRect.centerX() > totalW * 0.65f
+        val leftX = if (isRightHalf) {
+            (anchorRect.right.toInt() - strip.measuredWidth).coerceIn(dp(6), (totalW - strip.measuredWidth - dp(6)).coerceAtLeast(dp(6)))
+        } else {
+            (anchorRect.left.toInt()).coerceIn(dp(6), (totalW - strip.measuredWidth - dp(6)).coerceAtLeast(dp(6)))
+        }
         val topY = (stripRow.height + anchorRect.top.toInt() - strip.measuredHeight - dp(2)).coerceAtLeast(dp(2))
         overlayLayer.addView(strip, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT).apply {
             leftMargin = leftX; topMargin = topY
