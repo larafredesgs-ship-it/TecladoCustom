@@ -15,6 +15,12 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.text.InputType
+import android.view.textservice.SentenceSuggestionsInfo
+import android.view.textservice.SpellCheckerSession
+import android.view.textservice.SuggestionsInfo
+import android.view.textservice.TextInfo
+import android.view.textservice.TextServicesManager
+import java.util.Locale
 import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -26,7 +32,7 @@ import android.widget.*
 import java.io.File
 import kotlin.math.abs
 
-class CustomKeyboardService : InputMethodService() {
+class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellCheckerSessionListener {
 
     private lateinit var soundPool: SoundPool
     private var clickSoundId = 0
@@ -1268,6 +1274,65 @@ class CustomKeyboardService : InputMethodService() {
         }
     }
 
+    private var spellCheckerSession: SpellCheckerSession? = null
+    private val systemSpellCache = HashMap<String, String>()
+
+    private fun initSystemSpellChecker() {
+        try {
+            if (spellCheckerSession != null) return
+            val tsm = getSystemService(Context.TEXT_SERVICES_MANAGER_SERVICE) as? TextServicesManager ?: return
+            spellCheckerSession = tsm.newSpellCheckerSession(null, Locale("es", "ES"), this, true)
+                ?: tsm.newSpellCheckerSession(null, Locale.getDefault(), this, true)
+        } catch (_: Exception) {}
+    }
+
+    private fun querySystemSpellChecker(word: String) {
+        val clean = word.trim()
+        if (clean.length < 2 || !clean.all { it.isLetter() }) return
+        val lower = clean.lowercase()
+        if (systemSpellCache.containsKey(lower) || dictRank.containsKey(lower)) return
+        initSystemSpellChecker()
+        try {
+            @Suppress("DEPRECATION")
+            spellCheckerSession?.getSuggestions(TextInfo(clean), 3)
+        } catch (_: Exception) {}
+    }
+
+    override fun onGetSuggestions(results: Array<out SuggestionsInfo>?) {
+        if (results == null) return
+        for (info in results) {
+            if (info.suggestionsCount > 0) {
+                val top = info.getSuggestionAt(0)?.trim() ?: continue
+                if (top.isNotEmpty() && top.all { it.isLetter() }) {
+                    val lastWord = currentInputConnection?.getTextBeforeCursor(28, 0)
+                        ?.toString()?.takeLastWhile { it.isLetter() }?.lowercase()
+                    if (!lastWord.isNullOrEmpty() && lastWord != top.lowercase()) {
+                        systemSpellCache[lastWord] = top.lowercase()
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onGetSentenceSuggestions(results: Array<out SentenceSuggestionsInfo>?) {
+        if (results == null) return
+        for (sInfo in results) {
+            for (i in 0 until sInfo.suggestionsCount) {
+                val info = sInfo.getSuggestionsInfoAt(i) ?: continue
+                if (info.suggestionsCount > 0) {
+                    val top = info.getSuggestionAt(0)?.trim() ?: continue
+                    if (top.isNotEmpty() && top.all { it.isLetter() }) {
+                        val lastWord = currentInputConnection?.getTextBeforeCursor(28, 0)
+                            ?.toString()?.takeLastWhile { it.isLetter() }?.lowercase()
+                        if (!lastWord.isNullOrEmpty() && lastWord != top.lowercase()) {
+                            systemSpellCache[lastWord] = top.lowercase()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private val learnedWordsCount = HashMap<String, Int>()
     private val ignoredAutoWords = HashSet<String>()
     private var lastAutoCorrectedFrom: String? = null
@@ -1373,10 +1438,13 @@ class CustomKeyboardService : InputMethodService() {
     }
 
     private fun findBestGboardCorrection(rawLower: String): String? {
-        ensureDictionaryLoaded()
-        if (rawLower.length < 2 || dictWordsList.isEmpty()) return null
-        if (dictRank.containsKey(rawLower)) return null
+        if (rawLower.length < 2) return null
         if (ignoredAutoWords.contains(rawLower) || (learnedWordsCount[rawLower] ?: 0) >= 2) return null
+        systemSpellCache[rawLower]?.let { sysCand ->
+            if (sysCand != rawLower) return sysCand
+        }
+        ensureDictionaryLoaded()
+        if (dictWordsList.isEmpty() || dictRank.containsKey(rawLower)) return null
 
         // 1. Coincidencia exacta sin tilde (ej. "cancion" -> "canción", "esta" -> no toca si existe sin tilde)
         val plain = stripAccents(rawLower)
@@ -1410,7 +1478,7 @@ class CustomKeyboardService : InputMethodService() {
         val rawWord = before.substring(start)
         if (rawWord.length < 3) return
         val lower = rawWord.lowercase()
-        val correctedLower = autoAccentMap[lower] ?: when {
+        val correctedLower = autoAccentMap[lower] ?: findBestGboardCorrection(lower) ?: when {
             lower.endsWith("cion") && lower.length >= 5 -> lower.dropLast(4) + "ción"
             lower.endsWith("sion") && lower.length >= 5 -> lower.dropLast(4) + "sión"
             else -> null
@@ -1557,6 +1625,7 @@ class CustomKeyboardService : InputMethodService() {
     private fun sp(value: Float): Float = value * resources.displayMetrics.scaledDensity
 
     override fun onDestroy() {
+        try { spellCheckerSession?.close(); spellCheckerSession = null } catch (_: Exception) {}
         clipListener?.let {
             try { (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)?.removePrimaryClipChangedListener(it) } catch (_: Exception) {}
         }
