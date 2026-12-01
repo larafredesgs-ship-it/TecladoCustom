@@ -176,7 +176,7 @@ class CustomKeyboardService : InputMethodService() {
     }
     override fun onCreateInputView(): View {
         frameWrapper = FrameLayout(this)
-        touchRoot = MultiTouchRootLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(3), dp(4), dp(3), dp(8)) }
+        touchRoot = MultiTouchRootLayout(this).apply { orientation = LinearLayout.VERTICAL; setLayerType(View.LAYER_TYPE_HARDWARE, null); setPadding(dp(3), dp(4), dp(3), dp(8)) }
         overlayLayer = FrameLayout(this).apply { isClickable = false; isFocusable = false }
         frameWrapper.addView(touchRoot, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
         frameWrapper.addView(overlayLayer, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
@@ -415,7 +415,7 @@ class CustomKeyboardService : InputMethodService() {
         val stepPx = dp(11).toFloat(); var startX = 0f; var lastStepX = 0f; var movedCursor = false; var pickerShown = false
         val pickerTask = Runnable { if (!movedCursor) { pickerShown = true; try { (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker() } catch (_: Exception) {} } }
         tv.tag = object : KeyActionHandler {
-            override fun onPointerDown(view: View, rawX: Float) { if (overlayLayer.childCount > 0) overlayLayer.removeAllViews(); view.isPressed = true; startX = rawX; lastStepX = rawX; movedCursor = false; pickerShown = false; handler.postDelayed(pickerTask, 450) }
+            override fun onPointerDown(view: View, rawX: Float) { if (overlayLayer.childCount > 0) overlayLayer.removeAllViews(); startX = rawX; lastStepX = rawX; movedCursor = false; pickerShown = false; handler.postDelayed(pickerTask, 450) }
             override fun onPointerMove(rawX: Float) {
                 if (!movedCursor && abs(rawX - startX) > stepPx * 1.3f) { movedCursor = true; handler.removeCallbacks(pickerTask); tv.text = "<  cursor  >" }
                 if (movedCursor) {
@@ -423,7 +423,7 @@ class CustomKeyboardService : InputMethodService() {
                     if (steps != 0) { lastStepX += steps * stepPx; val kc = if (steps > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT; repeat(abs(steps)) { sendDownUpKeyEvents(kc) } }
                 }
             }
-            override fun onPointerUp(cancelled: Boolean) { tv.isPressed = false; handler.removeCallbacks(pickerTask); tv.text = "espacio"; if (!cancelled && !movedCursor && !pickerShown) { playSound(1); currentInputConnection?.commitText(" ", 1) } }
+            override fun onPointerUp(cancelled: Boolean) { handler.removeCallbacks(pickerTask); tv.text = "espacio"; if (!cancelled && !movedCursor && !pickerShown) { playSound(1); currentInputConnection?.commitText(" ", 1) } }
         }
         return tv
     }
@@ -552,7 +552,7 @@ class CustomKeyboardService : InputMethodService() {
         }
         tvKey.tag = object : KeyActionHandler {
             override fun onPointerDown(view: View, rawX: Float) {
-                if (overlayLayer.childCount > 0) overlayLayer.removeAllViews(); popupActive = false; view.isPressed = true; playSound(0)
+                if (overlayLayer.childCount > 0) overlayLayer.removeAllViews(); popupActive = false; playSound(0)
                 val styledCh = transformChar(if (isShift) baseCh.uppercaseChar() else baseCh)
                 currentInputConnection?.commitText(styledCh, 1); committedLen = styledCh.length
                 if (isShift) { isShift = false; updateShiftFast() }
@@ -669,12 +669,12 @@ class CustomKeyboardService : InputMethodService() {
         val wordStepPx = dp(24).toFloat(); var startX = 0f; var lastWordX = 0f; var swipeDeleting = false
         val deleteLoop = object : Runnable { override fun run() { if (!swipeDeleting) { performDelete(); handler.postDelayed(this, 55) } } }
         tv.tag = object : KeyActionHandler {
-            override fun onPointerDown(view: View, rawX: Float) { if (overlayLayer.childCount > 0) overlayLayer.removeAllViews(); view.isPressed = true; startX = rawX; lastWordX = rawX; swipeDeleting = false; playSound(2); performDelete(); handler.postDelayed(deleteLoop, 320) }
+            override fun onPointerDown(view: View, rawX: Float) { if (overlayLayer.childCount > 0) overlayLayer.removeAllViews(); startX = rawX; lastWordX = rawX; swipeDeleting = false; playSound(2); performDelete(); handler.postDelayed(deleteLoop, 320) }
             override fun onPointerMove(rawX: Float) {
                 if (!swipeDeleting && (startX - rawX) > wordStepPx) { swipeDeleting = true; handler.removeCallbacks(deleteLoop); lastWordX = rawX; performDeleteWord() }
                 else if (swipeDeleting && (lastWordX - rawX) >= wordStepPx) { lastWordX = rawX; playSound(2); performDeleteWord() }
             }
-            override fun onPointerUp(cancelled: Boolean) { tv.isPressed = false; swipeDeleting = false; handler.removeCallbacks(deleteLoop) }
+            override fun onPointerUp(cancelled: Boolean) { swipeDeleting = false; handler.removeCallbacks(deleteLoop) }
         }
         return tv
     }
@@ -705,8 +705,8 @@ class CustomKeyboardService : InputMethodService() {
         val handler = mainHandler; var longTriggered = false
         val lpTask = Runnable { longTriggered = true; onLong?.invoke() }
         tv.tag = object : KeyActionHandler {
-            override fun onPointerDown(view: View, rawX: Float) { longTriggered = false; view.isPressed = true; playSound(soundType); if (onLong != null) handler.postDelayed(lpTask, 350) else onDown() }
-            override fun onPointerMove(rawX: Float) {}; override fun onPointerUp(cancelled: Boolean) { tv.isPressed = false; handler.removeCallbacks(lpTask); if (onLong != null && !longTriggered && !cancelled) onDown() }
+            override fun onPointerDown(view: View, rawX: Float) { longTriggered = false; playSound(soundType); if (onLong != null) handler.postDelayed(lpTask, 350) else onDown() }
+            override fun onPointerMove(rawX: Float) {}; override fun onPointerUp(cancelled: Boolean) { handler.removeCallbacks(lpTask); if (onLong != null && !longTriggered && !cancelled) onDown() }
         }
         return tv
     }

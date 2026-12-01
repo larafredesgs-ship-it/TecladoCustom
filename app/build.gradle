@@ -17,6 +17,7 @@ android {
 
     signingConfigs {
         release {
+            signingConfig signingConfigs.debug
             storeFile file("laraclicks.jks")
             storePassword "laraclicks123"
             keyAlias "laraclicks"
