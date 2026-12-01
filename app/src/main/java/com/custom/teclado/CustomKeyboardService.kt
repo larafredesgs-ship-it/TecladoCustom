@@ -199,7 +199,7 @@ class CustomKeyboardService : InputMethodService() {
                 if ((currentLayer == 3 || currentLayer == 4) && findKeyAt(this, ev.getX(0), ev.getY(0)) == null) return false
                 return true
             }
-            return activePointers.isNotEmpty()
+            return true
         }
         override fun onTouchEvent(event: MotionEvent): Boolean {
             val action = event.actionMasked; val index = event.actionIndex; val pointerId = event.getPointerId(index)
@@ -714,14 +714,7 @@ class CustomKeyboardService : InputMethodService() {
         val normColor = applyAlpha(bgHex, alphaPct)
         val pressColor = applyAlpha(pressedHex, alphaPct)
         val strokeColor = if (cachedNeonBorder) activePalette?.let { Color.parseColor(it.accent) } ?: 0 else 0
-        val gd = object : GradientDrawable() {
-            override fun onStateChange(stateSet: IntArray): Boolean {
-                val pressed = stateSet.contains(android.R.attr.state_pressed)
-                setColor(if (pressed) pressColor else normColor)
-                return super.onStateChange(stateSet)
-            }
-            override fun isStateful(): Boolean = true
-        }.apply {
+        val gd = GradientDrawable().apply {
             setColor(normColor)
             cornerRadius = cachedRadiusPx
             if (strokeColor != 0) setStroke(dp(1), strokeColor)
