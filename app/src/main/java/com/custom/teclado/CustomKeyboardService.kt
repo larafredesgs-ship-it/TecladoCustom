@@ -400,7 +400,26 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
     }
 
     private fun performDelete() {
-        currentInputConnection?.deleteSurroundingText(1, 0)
+        val ic = currentInputConnection ?: return
+        val before = ic.getTextBeforeCursor(4, 0)
+        var deleteLen = 1
+        if (!before.isNullOrEmpty()) {
+            var idx = before.length - 1
+            var count = 0
+            // Si termina en acento/virgulilla combinada (ej. ñ o á estilizada)
+            if (Character.getType(before[idx]) == Character.NON_SPACING_MARK.toInt() && idx > 0) {
+                count++
+                idx--
+            }
+            // Si el carácter base es un par sustituto UTF-16 (letras matemáticas Unicode)
+            if (idx >= 1 && Character.isLowSurrogate(before[idx]) && Character.isHighSurrogate(before[idx - 1])) {
+                count += 2
+            } else {
+                count += 1
+            }
+            deleteLen = count
+        }
+        ic.deleteSurroundingText(deleteLen, 0)
         if (currentWord.isNotEmpty()) { currentWord.deleteCharAt(currentWord.length - 1); requestSpellSuggestions() }
     }
 
