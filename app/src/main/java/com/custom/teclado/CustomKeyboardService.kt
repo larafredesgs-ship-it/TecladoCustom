@@ -15,6 +15,9 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.view.*
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -49,6 +52,9 @@ class CustomKeyboardService : InputMethodService() {
 
     private var prefSoundEnabled = true
     private var prefSoundVol = 0.85f
+    private var prefVibrateEnabled = true
+    private var prefVibrateMs = 18
+    private var prefKeyPopup = true
     private var cachedRadiusPx = 15f
     private var cachedThemeMode = 0
     private var cachedKeyAlpha = 85
@@ -170,6 +176,9 @@ class CustomKeyboardService : InputMethodService() {
         val prefs = getSharedPreferences("keyboard_prefs", Context.MODE_PRIVATE)
         prefSoundEnabled = prefs.getBoolean("sound_enabled", true)
         prefSoundVol = prefs.getInt("sound_volume", 85) / 100f
+        prefVibrateEnabled = prefs.getBoolean("vibrate_enabled", true)
+        prefVibrateMs = prefs.getInt("vibrate_duration", 18)
+        prefKeyPopup = prefs.getBoolean("key_popup_enabled", true)
         cachedThemeMode = prefs.getInt("theme_mode", 0)
         cachedKeyAlpha = prefs.getInt("key_alpha", 85)
         cachedNeonBorder = prefs.getBoolean("neon_border", false)
@@ -383,8 +392,8 @@ class CustomKeyboardService : InputMethodService() {
         inner class PointerState(
             val key: CanvasKey,
             val startX: Float,
-            val wasShift: Boolean = false,
             var lastX: Float,
+            val wasShift: Boolean = false,
             var isSpaceTrackpad: Boolean = false,
             var isBackSwipe: Boolean = false,
             var popupActive: Boolean = false,
@@ -547,6 +556,32 @@ class CustomKeyboardService : InputMethodService() {
                 val baseline = r.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
                 canvas.drawText(k.label, r.centerX(), baseline, textPaint)
             }
+
+            if (prefKeyPopup && overlayLayer.childCount == 0) {
+                for (st in activeTouch.values) {
+                    val k = st.key
+                    if (!k.isAction && k.id != "space" && !st.popupActive) {
+                        val r = k.rect
+                        val popW = (r.width() * 1.38f).coerceAtLeast(dp(42).toFloat())
+                        val popH = r.height() * 1.25f
+                        val cx = r.centerX().coerceIn(popW / 2f + dp(4), width - popW / 2f - dp(4))
+                        val bottomY = r.top - dp(4)
+                        val topY = (bottomY - popH).coerceAtLeast(dp(2).toFloat())
+                        val popRect = RectF(cx - popW / 2f, topY, cx + popW / 2f, topY + popH)
+
+                        canvas.drawRoundRect(popRect.left, popRect.top + dp(2), popRect.right, popRect.bottom + dp(2), dp(10).toFloat(), dp(10).toFloat(), shadowPaint)
+                        keyPaint.color = Color.parseColor(if (darkTheme) "#3A3A3C" else "#FFFFFF")
+                        canvas.drawRoundRect(popRect, dp(10).toFloat(), dp(10).toFloat(), keyPaint)
+                        borderPaint.color = if (cachedNeonBorder) accentCol else Color.parseColor(if (darkTheme) "#636366" else "#C7C7CC")
+                        canvas.drawRoundRect(popRect, dp(10).toFloat(), dp(10).toFloat(), borderPaint)
+
+                        textPaint.color = textNormCol
+                        textPaint.textSize = sp(28f)
+                        val popBase = popRect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
+                        canvas.drawText(k.label, popRect.centerX(), popBase, textPaint)
+                    }
+                }
+            }
         }
 
         private fun findKey(x: Float, y: Float): CanvasKey? {
@@ -607,6 +642,7 @@ class CustomKeyboardService : InputMethodService() {
 
         private fun handleKeyDown(pid: Int, k: CanvasKey, x: Float) {
             playSound(k.soundType)
+            triggerHaptic()
             val st = PointerState(k, x, x, wasShift = isShift)
             activeTouch[pid] = st
 
@@ -668,8 +704,8 @@ class CustomKeyboardService : InputMethodService() {
                 st.selectedAltIdx = 0
                 st.styledOptions = alts.map { item ->
                     if (item.length == 1 && item[0].isLetter()) {
-                        val targetCh = if (st.wasShift) item[0].uppercaseChar() else item[0]
-                        transformChar(targetCh)
+                        val upOrLow = if (st.wasShift) item[0].uppercaseChar() else item[0]
+                        transformChar(upOrLow)
                     } else item
                 }
                 st.pillViews = showAlternativesOverlay(k.rect, st.styledOptions, p, darkTheme)
@@ -1016,6 +1052,27 @@ class CustomKeyboardService : InputMethodService() {
         while (i >= 0 && !before[i].isWhitespace()) i--
         val del = before.length - 1 - i
         if (del > 0) ic.deleteSurroundingText(del, 0)
+    }
+
+    private fun triggerHaptic() {
+        if (!prefVibrateEnabled || prefVibrateMs <= 0) return
+        val ms = prefVibrateMs.toLong()
+        audioHandler.post {
+            try {
+                val vib = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+                } else {
+                    @Suppress("DEPRECATION")
+                    getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                } ?: return@post
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    vib.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
+                } else {
+                    @Suppress("DEPRECATION")
+                    vib.vibrate(ms)
+                }
+            } catch (_: Exception) {}
+        }
     }
 
     private fun playSound(type: Int) {
