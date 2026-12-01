@@ -33,20 +33,6 @@ class SettingsActivity : Activity() {
             setPadding(dp(18), dp(24), dp(18), dp(32))
         }
         scroll.addView(root)
-        
-        val numRowCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(14), dp(16), dp(14))
-            background = GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = dp(14).toFloat() }
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(0, 0, 0, dp(14)) }
-        }
-        numRowCard.addView(Switch(this).apply {
-            text = "Mostrar fila superior de numeros (1-0)"
-            textSize = 15f; setTextColor(Color.parseColor("#1C1C1E"))
-            isChecked = prefs.getBoolean("show_number_row", false)
-            setOnCheckedChangeListener { _, v -> prefs.edit().putBoolean("show_number_row", v).apply() }
-        })
-        root.addView(numRowCard)
 
         setContentView(scroll)
 
