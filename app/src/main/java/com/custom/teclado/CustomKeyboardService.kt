@@ -4,24 +4,18 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
-import android.graphics.BitmapFactory
-import android.graphics.Color
-import android.graphics.Typeface
+import android.graphics.*
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.LayerDrawable
-import android.graphics.drawable.StateListDrawable
 import android.inputmethodservice.InputMethodService
 import android.media.AudioAttributes
 import android.media.SoundPool
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
-import android.view.Gravity
-import android.view.KeyEvent
-import android.view.MotionEvent
-import android.view.View
-import android.view.ViewGroup
+import android.os.SystemClock
+import android.view.*
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.*
@@ -29,53 +23,93 @@ import java.io.File
 import kotlin.math.abs
 
 class CustomKeyboardService : InputMethodService() {
+
     private lateinit var soundPool: SoundPool
-    private var clickSoundId = 0; private var spaceSoundId = 0; private var deleteSoundId = 0
+    private var clickSoundId = 0
+    private var spaceSoundId = 0
+    private var deleteSoundId = 0
     private var loadedCustomAudioTime = -1L
-    private var currentFontMode = 0; private var currentLayer = 0; private var currentEmojiCat = 0; private var isShift = false
-    private lateinit var frameWrapper: FrameLayout; private lateinit var touchRoot: MultiTouchRootLayout; private lateinit var overlayLayer: FrameLayout
-    private val letterKeys = mutableListOf<Pair<TextView, Char>>()
-    private var shiftKeyView: TextView? = null
-    private var prefSoundEnabled = true; private var prefSoundVol = 0.85f; private var cachedRadiusPx = 15f; private var cachedKeyHeightDp = 46; private var cachedThemeMode = 0; private var cachedKeyAlpha = 85; private var cachedNeonBorder = false; private var cachedCustomBg = "#121212"; private var cachedCustomKey = "#262626"; private var cachedCustomAccent = "#00E5FF"; private val mainHandler = Handler(Looper.getMainLooper())
+
+    private var currentFontMode = 0
+    private var currentLayer = 0 // 0=ABC, 1=?123, 2==\<, 3=Emojis, 4=Clipboard
+    private var isShift = false
+    private var currentEmojiCat = 0
+
+    private lateinit var frameWrapper: FrameLayout
+    private lateinit var rootContainer: LinearLayout
+    private lateinit var stripRow: LinearLayout
+    private lateinit var canvasView: KeyboardCanvasView
+    private lateinit var panelContainer: FrameLayout
+    private lateinit var overlayLayer: FrameLayout
+
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val audioThread = HandlerThread("KeyAudioThread", android.os.Process.THREAD_PRIORITY_AUDIO).apply { start() }
-    private val audioHandler by lazy { Handler(audioThread.looper) }; @Volatile private var lastSoundTimeMs = 0L
-    private var activePalette: ThemePalette? = null; private var cachedBgDrawable: BitmapDrawable? = null; private var cachedBgTime = -1L
-    private val clipboardHistory = mutableListOf<String>(); private val pinnedClips = mutableSetOf<String>()
+    private val audioHandler by lazy { Handler(audioThread.looper) }
+    @Volatile private var lastSoundTimeMs = 0L
+
+    private var prefSoundEnabled = true
+    private var prefSoundVol = 0.85f
+    private var cachedRadiusPx = 15f
+    private var cachedThemeMode = 0
+    private var cachedKeyAlpha = 85
+    private var cachedNeonBorder = false
+    private var cachedCustomBg = "#121212"
+    private var cachedCustomKey = "#262626"
+    private var cachedCustomAccent = "#00E5FF"
+    private var cachedHeightMode = 1
+    private var activePalette: ThemePalette? = null
+    private var cachedBgDrawable: BitmapDrawable? = null
+    private var cachedBgTime = -1L
+    private var lastNavColor = 0
+
+    private val clipHistory = ArrayList<String>(25)
+    private val pinnedClips = LinkedHashSet<String>()
     private var clipListener: ClipboardManager.OnPrimaryClipChangedListener? = null
-    data class ThemePalette(val bgRoot: String, val bgKey: String, val bgKeyShadow: String, val bgKeyPressed: String, val bgAction: String, val bgActionPressed: String, val textPrimary: String, val accent: String, val accentText: String)
-    private fun cp(vararg codes: Int): List<String> = codes.map { String(Character.toChars(it)) }
-    private val emojiCategories by lazy {
-        listOf(
-            "\uD83D\uDE00" to cp(0x1F600,0x1F603,0x1F604,0x1F601,0x1F606,0x1F605,0x1F923,0x1F602,0x1F642,0x1F643,0x1F609,0x1F60A,0x1F607,0x1F970,0x1F60D,0x1F929,0x1F618,0x1F617,0x1F61A,0x1F619,0x1F972,0x1F60B,0x1F61B,0x1F61C,0x1F92A,0x1F61D,0x1F911,0x1F917,0x1F92D,0x1F92B,0x1F914,0x1F910,0x1F928,0x1F610,0x1F611,0x1F636,0x1F60F,0x1F612,0x1F644,0x1F62C,0x1F925,0x1F60C,0x1F614,0x1F62A,0x1F924,0x1F634,0x1F637,0x1F912,0x1F915,0x1F922,0x1F92E,0x1F927,0x1F975,0x1F976,0x1F974,0x1F635,0x1F92F,0x1F920,0x1F973,0x1F978,0x1F60E,0x1F913,0x1F9D0,0x1F615,0x1F61F,0x1F641,0x1F62E,0x1F62F,0x1F632,0x1F633,0x1F97A,0x1F626,0x1F627,0x1F628,0x1F630,0x1F625,0x1F622,0x1F62D,0x1F631,0x1F616,0x1F623,0x1F61E,0x1F613,0x1F629,0x1F62B,0x1F971,0x1F624,0x1F621,0x1F620,0x1F92C,0x1F608,0x1F47F,0x1F480,0x1F4A9,0x1F921,0x1F47B,0x1F47D,0x1F916),
-            "\uD83D\uDC4B" to cp(0x1F44B,0x1F91A,0x1F590,0x270B,0x1F596,0x1F44C,0x1F90C,0x1F90F,0x270C,0x1F91E,0x1F91F,0x1F918,0x1F919,0x1F448,0x1F449,0x1F446,0x1F595,0x1F447,0x261D,0x1F44D,0x1F44E,0x270A,0x1F44A,0x1F91B,0x1F91C,0x1F44F,0x1F64C,0x1F450,0x1F932,0x1F91D,0x1F64F,0x270D,0x1F485,0x1F933,0x1F4AA,0x1F9BE,0x1F9BF,0x1F9B5,0x1F9B6,0x1F442,0x1F443,0x1F9E0,0x1F440,0x1F441,0x1F445,0x1F444,0x1F476,0x1F9D2,0x1F466,0x1F467,0x1F9D1,0x1F468,0x1F469,0x1F9D3,0x1F474,0x1F475),
-            "\u2764" to cp(0x2764,0x1F9E1,0x1F49B,0x1F49A,0x1F499,0x1F49C,0x1F5A4,0x1F90D,0x1F90E,0x1F494,0x2763,0x1F495,0x1F49E,0x1F493,0x1F497,0x1F496,0x1F498,0x1F49D,0x1F49F,0x1F4AF,0x1F4A2,0x1F4A5,0x1F4AB,0x1F4A6,0x1F4A8,0x1F525,0x2728,0x1F31F,0x2B50,0x1F308,0x2600,0x1F319,0x26A1,0x2744,0x1F30A,0x2705,0x274C,0x2757,0x2753,0x1F389,0x1F38A,0x1F381,0x1F388,0x1F3C6,0x1F947,0x1F3B5,0x1F3B6),
-            "\uD83D\uDC36" to cp(0x1F436,0x1F431,0x1F42D,0x1F439,0x1F430,0x1F98A,0x1F43B,0x1F43C,0x1F428,0x1F42F,0x1F981,0x1F42E,0x1F437,0x1F438,0x1F435,0x1F648,0x1F649,0x1F64A,0x1F412,0x1F414,0x1F427,0x1F426,0x1F424,0x1F986,0x1F985,0x1F989,0x1F987,0x1F43A,0x1F417,0x1F434,0x1F984,0x1F41D,0x1F98B,0x1F40C,0x1F41E,0x1F41C,0x1F422,0x1F40D,0x1F98E,0x1F996,0x1F995,0x1F419,0x1F991,0x1F990,0x1F980,0x1F421,0x1F420,0x1F41F,0x1F42C,0x1F433,0x1F40B,0x1F988,0x1F40A,0x1F405,0x1F406,0x1F993,0x1F98D,0x1F418,0x1F98F,0x1F42B,0x1F992,0x1F998,0x1F404,0x1F40E,0x1F416,0x1F411,0x1F999,0x1F410,0x1F98C,0x1F415,0x1F408),
-            "\uD83C\uDF54" to cp(0x1F34F,0x1F34E,0x1F350,0x1F34A,0x1F34B,0x1F34C,0x1F349,0x1F347,0x1F353,0x1F348,0x1F352,0x1F351,0x1F96D,0x1F34D,0x1F965,0x1F95D,0x1F345,0x1F346,0x1F951,0x1F966,0x1F952,0x1F336,0x1F33D,0x1F955,0x1F954,0x1F360,0x1F950,0x1F35E,0x1F956,0x1F9C0,0x1F95A,0x1F373,0x1F95E,0x1F9C7,0x1F953,0x1F969,0x1F357,0x1F356,0x1F32D,0x1F354,0x1F35F,0x1F355,0x1F96A,0x1F32E,0x1F32F,0x1F957,0x1F35D,0x1F35C,0x1F372,0x1F35B,0x1F363,0x1F371,0x1F35A,0x1F366,0x1F367,0x1F368,0x1F369,0x1F36A,0x1F382,0x1F370,0x1F9C1,0x1F36B,0x1F36C,0x1F36D,0x1F37F,0x2615,0x1F375,0x1F9C3,0x1F964,0x1F37A,0x1F37B,0x1F942,0x1F377,0x1F378,0x1F379),
-            "\u26BD" to cp(0x26BD,0x1F3C0,0x1F3C8,0x26BE,0x1F94E,0x1F3BE,0x1F3D0,0x1F3C9,0x1F3B1,0x1F3D3,0x1F3F8,0x1F3D2,0x1F94A,0x1F94B,0x26F3,0x1F3A3,0x1F3BF,0x1F3C2,0x1F3CB,0x1F6B4,0x1F3AE,0x1F579,0x1F3B2,0x265F,0x1F3AF,0x1F3B3,0x1F3A8,0x1F3AC,0x1F3A4,0x1F3A7,0x1F3B8,0x1F3B9,0x1F941,0x1F3BA,0x1F3BB,0x1F4F1,0x1F4BB,0x2328,0x1F5A5,0x1F5A8,0x1F4F7,0x1F4F9,0x1F4FA,0x1F4FB,0x23F0,0x1F50B,0x1F50C,0x1F4A1,0x1F526,0x1F4B5,0x1F4B0,0x1F4B3,0x1F48E,0x1F527,0x1F528,0x1F6E0,0x1F512,0x1F511,0x1F4CC,0x1F4CE,0x2702,0x1F4DD,0x1F4DA)
-        )
-    }
+
+    data class ThemePalette(
+        val bgRoot: String, val bgKey: String, val bgKeyShadow: String,
+        val bgKeyPressed: String, val bgAction: String, val bgActionPressed: String,
+        val textPrimary: String, val accent: String, val accentText: String
+    )
+
+    data class CanvasKey(
+        val id: String,
+        var label: String,
+        val row: Int,
+        val weight: Float,
+        val isAction: Boolean,
+        val isAccentWhenActive: Boolean = false,
+        val baseChar: Char = '\u0000',
+        val soundType: Int = 0,
+        val rect: RectF = RectF(),
+        var pressed: Boolean = false
+    )
+
     private val longPressMap = mapOf(
         'q' to listOf("1"), 'w' to listOf("2"), 'e' to listOf("3", "é", "è", "ë", "ê"),
         'r' to listOf("4"), 't' to listOf("5"), 'y' to listOf("6", "ý"),
         'u' to listOf("7", "ú", "ù", "ü", "û"), 'i' to listOf("8", "í", "ì", "ï", "î"),
         'o' to listOf("9", "ó", "ò", "ö", "ô", "õ", "ø"), 'p' to listOf("0"),
         'a' to listOf("@", "á", "à", "ä", "â", "ã", "å", "æ"), 's' to listOf("#", "ß", "ś", "š"),
-        'd' to listOf("$", "ð"), 'f' to listOf("_"), 'g' to listOf("&"),
-        'h' to listOf("-"), 'j' to listOf("+"), 'k' to listOf("("), 'l' to listOf(")"),
-        'ñ' to listOf("/"), 'z' to listOf("*"), 'x' to listOf("\""),
-        'c' to listOf("'", "ç", "ć", "č"), 'v' to listOf(":"), 'b' to listOf(";"),
-        'n' to listOf("!", "¡", "ń"), 'm' to listOf("?", "¿")
+        'd' to listOf("$", "ð"), 'f' to listOf("_"), 'g' to listOf("&"), 'h' to listOf("-"),
+        'j' to listOf("+"), 'k' to listOf("("), 'l' to listOf(")"), 'ñ' to listOf("/"),
+        'z' to listOf("*"), 'x' to listOf("\""), 'c' to listOf("'", "ç", "ć", "č"),
+        'v' to listOf(":"), 'b' to listOf(";"), 'n' to listOf("!", "¡", "ń"), 'm' to listOf("?", "¿"),
+        '.' to listOf("?", "!", "¿", "¡", "@", "-", "_", "/")
     )
-    private fun styledDigits(zeroBase: Int): Map<Char, String> =
-        (0..9).associate { ('0'.code + it).toChar() to String(Character.toChars(zeroBase + it)) }
-    private fun styledAlphabet(base: Int, capBase: Int): Map<Char, String> {
-        val m = mutableMapOf<Char, String>()
+
+    private fun styledAlphabet(lowerStart: Int, upperStart: Int): Map<Char, String> {
+        val m = HashMap<Char, String>(64)
         for (i in 0 until 26) {
-            m[('a'.code + i).toChar()] = String(Character.toChars(base + i))
-            m[('A'.code + i).toChar()] = String(Character.toChars(capBase + i))
+            m[('a'.code + i).toChar()] = String(Character.toChars(lowerStart + i))
+            m[('A'.code + i).toChar()] = String(Character.toChars(upperStart + i))
         }
         return m
     }
+
+    private fun styledDigits(zeroStart: Int): Map<Char, String> =
+        (0..9).associate { ('0'.code + it).toChar() to String(Character.toChars(zeroStart + it)) }
+
     private val boldMap by lazy { styledAlphabet(0x1D41A, 0x1D400) + styledDigits(0x1D7CE) + mapOf('ñ' to String(Character.toChars(0x1D427)) + "\u0303", 'Ñ' to String(Character.toChars(0x1D40D)) + "\u0303") }
     private val scriptMap by lazy { styledAlphabet(0x1D4B6, 0x1D49C) + mapOf('e' to "\u212F", 'g' to "\u210A", 'o' to "\u2134", 'B' to "\u212C", 'E' to "\u2130", 'F' to "\u2131", 'H' to "\u210B", 'I' to "\u2110", 'L' to "\u2112", 'M' to "\u2133", 'R' to "\u211B", 'ñ' to String(Character.toChars(0x1D4C3)) + "\u0303", 'Ñ' to String(Character.toChars(0x1D4A9)) + "\u0303") }
     private val monoMap by lazy { styledAlphabet(0x1D68A, 0x1D670) + styledDigits(0x1D7F6) + mapOf('ñ' to String(Character.toChars(0x1D697)) + "\u0303", 'Ñ' to String(Character.toChars(0x1D67D)) + "\u0303") }
@@ -85,58 +119,76 @@ class CustomKeyboardService : InputMethodService() {
     private val sansItalicMap by lazy { styledAlphabet(0x1D622, 0x1D608) + mapOf('ñ' to String(Character.toChars(0x1D62F)) + "\u0303", 'Ñ' to String(Character.toChars(0x1D615)) + "\u0303") }
     private val circledMap by lazy { styledAlphabet(0x24D0, 0x24B6) + mapOf('0' to "\u24EA", 'ñ' to "\u24DD\u0303", 'Ñ' to "\u24C3\u0303") + (1..9).associate { ('0'.code + it).toChar() to String(Character.toChars(0x2460 + it - 1)) } }
 
+    private val fontLabels = listOf(
+        "Aa",
+        String(Character.toChars(0x1D400)) + String(Character.toChars(0x1D41A)),
+        String(Character.toChars(0x1D49C)) + String(Character.toChars(0x1D4B6)),
+        String(Character.toChars(0x1D670)) + String(Character.toChars(0x1D68A)),
+        String(Character.toChars(0x1D538)) + String(Character.toChars(0x1D552)),
+        String(Character.toChars(0x1D56C)) + String(Character.toChars(0x1D586)),
+        String(Character.toChars(0x1D5D4)) + String(Character.toChars(0x1D5EE)),
+        String(Character.toChars(0x1D608)) + String(Character.toChars(0x1D622)),
+        "\u24B6\u24D0"
+    )
+
+    private val emojiCategories = listOf(
+        "😀" to listOf("😀","😃","😄","😁","😆","😅","🤣","😂","🙂","🙃","😉","😊","😇","🥰","😍","🤩","😘","😗","😚","😙","🥲","😋","😛","😜","🤪","😝","🤑","🤗","🤭","🤫","🤔","🤐","🤨","😐","😑","😶","😏","😒","🙄","😬","🤥","😌","😔","😪","🤤","😴","😷","🤒","🤕","🤢","🤮","🤧","🥵","🥶","🥴","😵","🤯","🤠","🥳","🥸","😎","🤓","🧐","😕","😟","🙁","😮","😯","😲","😳","🥺","😦","😧","😨","😰","😥","😢","😭","😱","😖","😣","😞","😓","😩","😫","🥱","😤","😡","😠","🤬","😈","👿","💀","💩","🤡","👻","👽","🤖"),
+        "👋" to listOf("👋","🤚","🖐️","✋","🖖","👌","🤌","🤏","✌️","🤞","🤟","🤘","🤙","👈","👉","👆","🖕","👇","☝️","👍","👎","✊","👊","🤛","🤜","👏","🙌","👐","🤲","🤝","🙏","✍️","💅","🤳","💪","🦾","🦵","🦶","👂","🦻","👃","🧠","🫀","🫁","🦷","🦴","👀","👁️","👅","👄"),
+        "❤️" to listOf("❤️","🧡","💛","💚","💙","💜","🖤","🤍","🤎","💔","❣️","💕","💞","💓","💗","💖","💘","💝","💟","☮️","✝️","☪️","🕉️","☸️","✡️","🔯","🕎","☯️","☦️","🛐","⛎","♈","♉","♊","♋","♌","♍","♎","♏","♐","♑","♒","♓","🆔","⚛️","🉑","☢️","☣️","📴","📳","🈶","🈚","🈸","🈺","🈷️","✴️","🆚","💮","🉐","㊙️","㊗️","🈴","🈵","🈹","🈲","🅰️","🅱️","🆎","🆑","🅾️","🆘","❌","⭕","🛑","⛔","📛","🚫","💯","💢","♨️","🚷","🚯","🚳","🚱","🔞","📵","🚭"),
+        "🐶" to listOf("🐶","🐱","🐭","🐹","🐰","🦊","🐻","🐼","🐻‍❄️","🐨","🐯","🦁","🐮","🐷","🐸","🐵","🙈","🙉","🙊","🐒","🐔","🐧","🐦","🐤","🐣","🐥","🦆","🦅","🦉","🦇","🐺","🐗","🐴","🦄","🐝","🪱","🐛","🦋","🐌","🐞","🐜","🪰","🪲","🪳","🦟","🦗","🕷️","🕸️","🦂","🐢","🐍","🦎","🦖","🦕","🐙","🦑","🦐","🦞","🦀","🐡","🐠","🐟","🐬","🐳","🐋","🦈","🐊","🐅","🐆","🦓","🦍","🦧","🦣","🐘","🦛","🦏","🐪","🐫","🦒","🦘","🦬","🐃","🐂","🐄","🐎","🐖","🐏","🐑","🦙","🐐","🦌","🐕","🐩","🦮","🐕‍🦺","🐈","🐈‍⬛","🪶","🐓","🦃","🦤","🦚","🦜","🦢","🦩","🕊️","🐇","🦝","🦨","🦡","🦫","🦦","🦥","🐁","🐀","🐿️","🦔"),
+        "🍔" to listOf("🍏","🍎","🍐","🍊","🍋","🍌","🍉","🍇","🍓","🫐","🍈","🍒","🍑","🥭","🍍","🥥","🥝","🍅","🍆","🥑","🥦","🥬","🥒","🌶️","🫑","🌽","🥕","🫒","🧄","🧅","🥔","🍠","🥐","🥯","🍞","🥖","🥨","🧀","🥚","🍳","🧈","🥞","🧇","🥓","🥩","🍗","🍖","🦴","🌭","🍔","🍟","🍕","🫓","🥪","🥙","🧆","🌮","🌯","🫔","🥗","🥘","🫕","🥫","🍝","🍜","🍲","🍛","🍣","🍱","🥟","🦪","🍤","🍙","🍚","🍘","🍥","🥠","🥮","🍢","🍡","🍧","🍨","🍦","🥧","🧁","🍰","🎂","🍮","🍭","🍬","🍫","🍿","🍩","🍪","🌰","🥜","🍯","🥛","🍼","🫖","☕","🍵","🧃","🥤","🧋","🍶","🍺","🍻","🥂","🍷","🥃","🍸","🍹","🧉","🍾","🧊"),
+        "⚽" to listOf("⚽","🏀","🏈","⚾","🥎","🎾","🏐","🏉","🥏","🎱","🪀","🏓","🏸","🏒","🏑","🥍","🏏","🪃","🥅","⛳","🪁","🏹","🎣","🤿","🥊","🥋","🎽","🛹","🛼","🛷","⛸️","🥌","🎿","⛷️","🏂","🪂","🏋️","🤼","🤸","⛹️","🤺","🤾","🏌️","🏇","🧘","🏄","🏊","🤽","🚣","🧗","🚵","🚴","🏆","🥇","🥈","🥉","🏅","🎖️","🏵️","🎗️","🎫","🎟️","🎪","🤹","🎭","🩰","🎨","🎬","🎤","🎧","🎼","🎹","🥁","🪘","🎷","🎺","🪗","🎸","🪕","🎻","🎲","♟️","🎯","🎳","🎮","🎰","🧩")
+    )
+
     override fun onCreate() {
         super.onCreate()
-        val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
-        soundPool = SoundPool.Builder().setMaxStreams(4).setAudioAttributes(attrs).build()
-        refreshCache(); reloadSounds(); loadClipboardState(); setupClipboardWatcher()
+        val attrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+        soundPool = SoundPool.Builder().setMaxStreams(8).setAudioAttributes(attrs).build()
+        setupClipboardListener()
+        refreshCache()
+        reloadSounds()
     }
-    private fun loadClipboardState() {
-        val prefs = getSharedPreferences("keyboard_prefs", Context.MODE_PRIVATE)
-        pinnedClips.clear(); pinnedClips.addAll(prefs.getStringSet("pinned_clips", emptySet()) ?: emptySet())
-        val savedHist = prefs.getString("clip_history", "") ?: ""
-        clipboardHistory.clear()
-        if (savedHist.isNotEmpty()) clipboardHistory.addAll(savedHist.split("\u001E").filter { it.isNotBlank() })
-        pinnedClips.forEach { if (!clipboardHistory.contains(it)) clipboardHistory.add(0, it) }
-    }
-    private fun saveClipboardState() {
-        getSharedPreferences("keyboard_prefs", Context.MODE_PRIVATE).edit().putStringSet("pinned_clips", pinnedClips.toSet()).putString("clip_history", clipboardHistory.take(15).joinToString("\u001E")).apply()
-    }
-    private fun setupClipboardWatcher() {
+
+    private fun setupClipboardListener() {
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-        captureCurrentClip(cm)
-        clipListener = ClipboardManager.OnPrimaryClipChangedListener { captureCurrentClip(cm) }
-        cm.addPrimaryClipChangedListener(clipListener)
-    }
-    private fun captureCurrentClip(cm: ClipboardManager) {
-        val txt = cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim() ?: return
-        if (txt.isEmpty()) return
-        clipboardHistory.remove(txt); clipboardHistory.add(0, txt)
-        while (clipboardHistory.size > 15) {
-            val last = clipboardHistory.last()
-            if (!pinnedClips.contains(last)) clipboardHistory.removeAt(clipboardHistory.lastIndex) else break
+        val listener = ClipboardManager.OnPrimaryClipChangedListener {
+            val txt = cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim()
+            if (!txt.isNullOrEmpty()) {
+                clipHistory.remove(txt)
+                clipHistory.add(0, txt)
+                if (clipHistory.size > 25) clipHistory.removeAt(clipHistory.size - 1)
+            }
         }
-        saveClipboardState()
-        if (currentLayer == 4 && ::touchRoot.isInitialized) renderKeyboard()
+        clipListener = listener
+        try { cm.addPrimaryClipChangedListener(listener) } catch (_: Exception) {}
     }
+
     private fun refreshCache() {
         val prefs = getSharedPreferences("keyboard_prefs", Context.MODE_PRIVATE)
-        prefSoundEnabled = prefs.getBoolean("sound_enabled", true); prefSoundVol = prefs.getInt("sound_volume", 85) / 100f
-        val dpVal = when (prefs.getInt("key_shape", 0)) { 1 -> 1; 2 -> 16; 3 -> 50; else -> 5 }
-        cachedRadiusPx = dp(dpVal).toFloat()
-        cachedKeyHeightDp = when (prefs.getInt("key_height", 1)) { 0 -> 41; 2 -> 53; else -> 46 }
+        prefSoundEnabled = prefs.getBoolean("sound_enabled", true)
+        prefSoundVol = prefs.getInt("sound_volume", 85) / 100f
         cachedThemeMode = prefs.getInt("theme_mode", 0)
         cachedKeyAlpha = prefs.getInt("key_alpha", 85)
         cachedNeonBorder = prefs.getBoolean("neon_border", false)
         cachedCustomBg = prefs.getString("custom_bg_hex", "#121212") ?: "#121212"
         cachedCustomKey = prefs.getString("custom_key_hex", "#262626") ?: "#262626"
         cachedCustomAccent = prefs.getString("custom_accent_hex", "#00E5FF") ?: "#00E5FF"
+        cachedHeightMode = prefs.getInt("key_height", 1)
+        val dpVal = when (prefs.getInt("key_shape", 0)) { 1 -> 1; 2 -> 16; 3 -> 50; else -> 5 }
+        cachedRadiusPx = dp(dpVal).toFloat()
     }
+
     private fun reloadSounds() {
         val customAudio = File(filesDir, "custom_click.audio")
         if (customAudio.exists()) {
             if (loadedCustomAudioTime != customAudio.lastModified()) {
-                clickSoundId = soundPool.load(customAudio.absolutePath, 1); spaceSoundId = clickSoundId; deleteSoundId = clickSoundId; loadedCustomAudioTime = customAudio.lastModified()
+                clickSoundId = soundPool.load(customAudio.absolutePath, 1)
+                spaceSoundId = clickSoundId
+                deleteSoundId = clickSoundId
+                loadedCustomAudioTime = customAudio.lastModified()
             }
         } else if (loadedCustomAudioTime != 0L) {
             clickSoundId = soundPool.load(this, R.raw.key_click, 1)
@@ -145,94 +197,55 @@ class CustomKeyboardService : InputMethodService() {
             loadedCustomAudioTime = 0L
         }
     }
+
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
-        super.onStartInputView(info, restarting); refreshCache(); reloadSounds()
-        (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)?.let { captureCurrentClip(it) }
-        if (::touchRoot.isInitialized) { if (overlayLayer.childCount > 0) overlayLayer.removeAllViews(); renderKeyboard() }
-    }
-    override fun onWindowShown() {
-        super.onWindowShown()
-        activePalette?.let { p -> syncSystemNavigationBar(Color.parseColor(p.bgRoot), p.bgRoot != "#D1D5DB" && p.bgRoot != "#F9D5E5" && p.bgRoot != "#D8F3DC") }
-    }
-    private var lastNavColor = 0
-    private fun syncSystemNavigationBar(bgColor: Int, isDark: Boolean) {
-        if (bgColor == lastNavColor) return
-        lastNavColor = bgColor
-        val win = window?.window ?: return
-        win.navigationBarColor = bgColor
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) win.isNavigationBarContrastEnforced = false
-        val decor = win.decorView
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-            val mask = android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-            decor.windowInsetsController?.setSystemBarsAppearance(if (isDark) 0 else mask, mask)
-        } else {
-            @Suppress("DEPRECATION")
-            var flags = decor.systemUiVisibility
-            @Suppress("DEPRECATION")
-            flags = if (isDark) flags and View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR.inv() else flags or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-            @Suppress("DEPRECATION")
-            decor.systemUiVisibility = flags
+        super.onStartInputView(info, restarting)
+        refreshCache()
+        reloadSounds()
+        if (::rootContainer.isInitialized) {
+            clearOverlay()
+            renderKeyboard()
         }
     }
+
+    override fun onFinishInputView(finishingInput: Boolean) {
+        mainHandler.removeCallbacksAndMessages(null)
+        clearOverlay()
+        super.onFinishInputView(finishingInput)
+    }
+
     override fun onCreateInputView(): View {
         frameWrapper = FrameLayout(this)
-        touchRoot = MultiTouchRootLayout(this).apply { orientation = LinearLayout.VERTICAL; setLayerType(View.LAYER_TYPE_HARDWARE, null); setPadding(dp(3), dp(4), dp(3), dp(8)) }
+        rootContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(2), dp(6), dp(2), dp(8))
+        }
+        stripRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(2), 0, dp(2), dp(4))
+        }
+        canvasView = KeyboardCanvasView(this)
+        panelContainer = FrameLayout(this).apply { visibility = View.GONE }
         overlayLayer = FrameLayout(this).apply { isClickable = false; isFocusable = false }
-        frameWrapper.addView(touchRoot, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
+
+        rootContainer.addView(stripRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        rootContainer.addView(canvasView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        rootContainer.addView(panelContainer, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+
+        frameWrapper.addView(rootContainer, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
         frameWrapper.addView(overlayLayer, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+
         renderKeyboard()
         return frameWrapper
     }
-    inner class MultiTouchRootLayout(context: Context) : LinearLayout(context) {
-        private val activePointers = mutableMapOf<Int, KeyActionHandler>()
-        override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
-            val act = ev.actionMasked
-            if (act == MotionEvent.ACTION_DOWN) {
-                if (overlayLayer.childCount > 0) {
-                    val hitOverlay = findKeyAt(overlayLayer, ev.getX(0), ev.getY(0))
-                    if (hitOverlay != null) {
-                        (hitOverlay.tag as? KeyActionHandler)?.onPointerDown(hitOverlay, ev.getRawX(0))
-                        return true
-                    }
-                    overlayLayer.removeAllViews()
-                }
-                if ((currentLayer == 3 || currentLayer == 4) && findKeyAt(this, ev.getX(0), ev.getY(0)) == null) return false
-                return true
-            }
-            return true
-        }
-        override fun onTouchEvent(event: MotionEvent): Boolean {
-            val action = event.actionMasked; val index = event.actionIndex; val pointerId = event.getPointerId(index)
-            when (action) {
-                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
-                    val target = findKeyAt(this, event.getX(index), event.getY(index))
-                    val handler = target?.tag as? KeyActionHandler
-                    if (handler != null) { activePointers[pointerId] = handler; handler.onPointerDown(target, event.getRawX(index)) }
-                }
-                MotionEvent.ACTION_MOVE -> { for (i in 0 until event.pointerCount) activePointers[event.getPointerId(i)]?.onPointerMove(event.getRawX(i)) }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> activePointers.remove(pointerId)?.onPointerUp(false)
-                MotionEvent.ACTION_CANCEL -> { activePointers.values.forEach { it.onPointerUp(true) }; activePointers.clear() }
-            }
-            return true
-        }
-        private fun findKeyAt(parent: ViewGroup, x: Float, y: Float): View? {
-            for (i in 0 until parent.childCount) {
-                val child = parent.getChildAt(i)
-                if (child.visibility != View.VISIBLE) continue
-                if (x >= child.left && x <= child.right && y >= child.top && y <= child.bottom) {
-                    if (child is ViewGroup) {
-                        val found = findKeyAt(child, x - child.left + child.scrollX, y - child.top + child.scrollY)
-                        if (found != null) return found
-                    }
-                    if (child.tag is KeyActionHandler) return child
-                }
-            }
-            return null
-        }
+
+    private fun clearOverlay() {
+        if (overlayLayer.childCount > 0) overlayLayer.removeAllViews()
     }
-    interface KeyActionHandler { fun onPointerDown(view: View, rawX: Float); fun onPointerMove(rawX: Float); fun onPointerUp(cancelled: Boolean) }
+
     private fun getActivePalette(): Triple<ThemePalette, Boolean, Int> {
-        val mode = cachedThemeMode; val alphaPct = cachedKeyAlpha
+        val mode = cachedThemeMode
+        val alphaPct = cachedKeyAlpha
         val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         val iosLight = ThemePalette("#D1D5DB", "#FFFFFF", "#898A8D", "#E5E5EA", "#ACB3BF", "#8E95A2", "#000000", "#007AFF", "#FFFFFF")
         val iosDark = ThemePalette("#1C1C1E", "#48484A", "#121214", "#636366", "#2C2C2E", "#3A3A3C", "#FFFFFF", "#0A84FF", "#FFFFFF")
@@ -253,49 +266,39 @@ class CustomKeyboardService : InputMethodService() {
             else -> Triple(if (systemDark) iosDark else iosLight, systemDark, 100)
         }
     }
+
     private fun applyAlpha(hex: String, alphaPct: Int): Int {
         val c = Color.parseColor(hex)
-        return if (alphaPct >= 100) c else Color.argb((255 * (alphaPct / 100f)).toInt().coerceIn(45, 255), Color.red(c), Color.green(c), Color.blue(c))
+        if (alphaPct >= 100) return c
+        return Color.argb((255 * (alphaPct / 100f)).toInt().coerceIn(45, 255), Color.red(c), Color.green(c), Color.blue(c))
     }
-    private fun getKeyHeightDp(): Int = cachedKeyHeightDp
-    private fun updateShiftFast() {
-        val p = activePalette ?: return
-        for (i in 0 until letterKeys.size) { val (tv, baseCh) = letterKeys[i]; tv.text = transformChar(if (isShift) baseCh.uppercaseChar() else baseCh) }
-        shiftKeyView?.text = if (isShift) "\u2B06" else "\u21E7"
-        shiftKeyView?.setTextColor(Color.parseColor(if (isShift) p.accent else p.textPrimary))
+
+    private fun syncSystemNavigationBar(bgColor: Int, isDark: Boolean) {
+        if (bgColor == lastNavColor) return
+        lastNavColor = bgColor
+        try {
+            val win = window?.window ?: return
+            win.navigationBarColor = bgColor
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) win.isNavigationBarContrastEnforced = false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val mask = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                win.insetsController?.setSystemBarsAppearance(if (isDark) 0 else mask, mask)
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                @Suppress("DEPRECATION")
+                val flags = win.decorView.systemUiVisibility
+                @Suppress("DEPRECATION")
+                win.decorView.systemUiVisibility = if (isDark) (flags and View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR.inv()) else (flags or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR)
+            }
+        } catch (_: Exception) {}
     }
-    private fun renderUtilityStrip(palette: ThemePalette, keyAlpha: Int) {
-        val strip = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(2), 0, dp(2), dp(3)) }
-        for ((icon, layerIdx) in listOf("\u2328" to 0, "\uD83D\uDE00" to 3, "\uD83D\uDCCB" to 4)) {
-            val active = (currentLayer == layerIdx) || (layerIdx == 0 && (currentLayer == 1 || currentLayer == 2))
-            val btn = TextView(this).apply {
-                text = icon; textSize = 15f; gravity = Gravity.CENTER; setPadding(dp(10), dp(4), dp(10), dp(4))
-                background = GradientDrawable().apply { setColor(if (active) Color.parseColor(palette.accent) else applyAlpha(palette.bgAction, keyAlpha)); cornerRadius = dp(12).toFloat() }
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(30)).apply { setMargins(dp(2), 0, dp(4), 0) }
-            }
-            btn.tag = object : KeyActionHandler {
-                override fun onPointerDown(view: View, rawX: Float) { playSound(1); currentLayer = layerIdx; renderKeyboard() }
-                override fun onPointerMove(rawX: Float) {}; override fun onPointerUp(cancelled: Boolean) {}
-            }
-            strip.addView(btn)
-        }
-        strip.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
-        val settingsBtn = TextView(this).apply {
-            text = "\u2699"; textSize = 15f; gravity = Gravity.CENTER; setPadding(dp(10), dp(4), dp(10), dp(4))
-            background = GradientDrawable().apply { setColor(applyAlpha(palette.bgAction, keyAlpha)); cornerRadius = dp(12).toFloat() }
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(30)).apply { setMargins(dp(2), 0, dp(2), 0) }
-        }
-        settingsBtn.tag = object : KeyActionHandler {
-            override fun onPointerDown(view: View, rawX: Float) {
-                playSound(1); try { startActivity(Intent(this@CustomKeyboardService, SettingsActivity::class.java).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }) } catch (_: Exception) {}
-            }
-            override fun onPointerMove(rawX: Float) {}; override fun onPointerUp(cancelled: Boolean) {}
-        }
-        strip.addView(settingsBtn); touchRoot.addView(strip)
-    }
+
+    private fun getKeyHeightDp(): Int = when (cachedHeightMode) { 0 -> 41; 2 -> 53; else -> 46 }
+
     private fun renderKeyboard() {
-        touchRoot.removeAllViews(); if (overlayLayer.childCount > 0) overlayLayer.removeAllViews(); letterKeys.clear()
-        val (palette, isDark, keyAlpha) = getActivePalette(); activePalette = palette
+        clearOverlay()
+        val (palette, isDark, keyAlpha) = getActivePalette()
+        activePalette = palette
+
         val bgFile = File(filesDir, "custom_bg.jpg")
         if (cachedThemeMode == 6 && bgFile.exists()) {
             val mod = bgFile.lastModified()
@@ -304,56 +307,483 @@ class CustomKeyboardService : InputMethodService() {
                 val bmp = BitmapFactory.decodeFile(bgFile.absolutePath, opts)
                 if (bmp != null) { cachedBgDrawable = BitmapDrawable(resources, bmp); cachedBgTime = mod }
             }
-            if (cachedBgDrawable != null) touchRoot.background = cachedBgDrawable else touchRoot.setBackgroundColor(Color.parseColor(palette.bgRoot))
-        } else touchRoot.setBackgroundColor(Color.parseColor(palette.bgRoot))
+            if (cachedBgDrawable != null) rootContainer.background = cachedBgDrawable else rootContainer.setBackgroundColor(Color.parseColor(palette.bgRoot))
+        } else {
+            rootContainer.setBackgroundColor(Color.parseColor(palette.bgRoot))
+        }
+
         syncSystemNavigationBar(Color.parseColor(palette.bgRoot), isDark)
         renderUtilityStrip(palette, keyAlpha)
-        val kHeight = getKeyHeightDp()
-        when (currentLayer) {
-            0 -> renderLetters(palette, kHeight, isDark, keyAlpha)
-            1 -> renderNumbers(palette, kHeight, keyAlpha)
-            2 -> renderSymbols(palette, kHeight, keyAlpha)
-            3 -> { renderEmojiPanel(palette, kHeight, keyAlpha); return }
-            4 -> { renderClipboardPanel(palette, kHeight, keyAlpha); return }
+
+        if (currentLayer == 3 || currentLayer == 4) {
+            canvasView.visibility = View.GONE
+            panelContainer.visibility = View.VISIBLE
+            panelContainer.removeAllViews()
+            val kHeight = getKeyHeightDp()
+            if (currentLayer == 3) renderEmojiPanel(palette, kHeight, keyAlpha)
+            else renderClipboardPanel(palette, kHeight, keyAlpha)
+        } else {
+            panelContainer.visibility = View.GONE
+            canvasView.visibility = View.VISIBLE
+            canvasView.configure(palette, isDark, keyAlpha, getKeyHeightDp())
         }
-        val bottomRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(2), 0, 0) }
-        bottomRow.addView(createInstantKey(if (currentLayer == 0) "?123" else "ABC", 1.35f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 14f, kHeight, keyAlpha, 1, onDown = {
-            if (overlayLayer.childCount > 0) overlayLayer.removeAllViews(); currentLayer = if (currentLayer == 0) 1 else 0; renderKeyboard()
-        }))
-        val fontLabels = listOf(
-            "Aa",
-            String(Character.toChars(0x1D400)) + String(Character.toChars(0x1D41A)),
-            String(Character.toChars(0x1D49C)) + String(Character.toChars(0x1D4B6)),
-            String(Character.toChars(0x1D670)) + String(Character.toChars(0x1D68A)),
-            String(Character.toChars(0x1D538)) + String(Character.toChars(0x1D552)),
-            String(Character.toChars(0x1D56C)) + String(Character.toChars(0x1D586)),
-            String(Character.toChars(0x1D5D4)) + String(Character.toChars(0x1D5EE)),
-            String(Character.toChars(0x1D608)) + String(Character.toChars(0x1D622)),
-            "\u24B6\u24D0"
-        )
-        lateinit var fontBtn: TextView
-        fontBtn = createInstantKey(fontLabels[currentFontMode], 1.15f, if (currentFontMode == 0) palette.bgAction else palette.accent, palette.bgKeyShadow, palette.bgActionPressed, if (currentFontMode == 0) palette.textPrimary else palette.accentText, 14f, kHeight, keyAlpha, 1, onDown = {
-            showFontMenuOverlay(fontBtn, fontLabels, palette, isDark)
-        })
-        bottomRow.addView(fontBtn)
-        val leftPunct = if (currentLayer == 2) "<" else ","
-        bottomRow.addView(createInstantKey(leftPunct, 0.95f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 18f, kHeight, keyAlpha, 0, onDown = {
-            if (overlayLayer.childCount > 0) overlayLayer.removeAllViews(); currentInputConnection?.commitText(leftPunct, 1)
-        }))
-        bottomRow.addView(createGestureSpaceKey(palette, kHeight, keyAlpha))
-        val rightPunct = if (currentLayer == 2) ">" else "."
-        bottomRow.addView(createInstantKey(rightPunct, 0.95f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 18f, kHeight, keyAlpha, 0, onDown = {
-            if (overlayLayer.childCount > 0) overlayLayer.removeAllViews(); currentInputConnection?.commitText(rightPunct, 1)
-        }))
-        bottomRow.addView(createInstantKey("intro", 1.75f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 14f, kHeight, keyAlpha, 1, onDown = {
-            if (overlayLayer.childCount > 0) overlayLayer.removeAllViews(); sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
-        }))
-        touchRoot.addView(bottomRow)
     }
 
-    private fun showFontMenuOverlay(anchor: View, labels: List<String>, palette: ThemePalette, isDark: Boolean) {
+    private fun renderUtilityStrip(palette: ThemePalette, alphaPct: Int) {
+        stripRow.removeAllViews()
+        val items = listOf(
+            Triple("ABC", 0, { currentLayer = 0; renderKeyboard() }),
+            Triple("😀", 3, { currentLayer = if (currentLayer == 3) 0 else 3; renderKeyboard() }),
+            Triple("📋", 4, { currentLayer = if (currentLayer == 4) 0 else 4; renderKeyboard() }),
+            Triple("🌐", -1, { try { (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker() } catch (_: Exception) {} }),
+            Triple("⚙️", -2, { try { startActivity(Intent(this, SettingsActivity::class.java).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }) } catch (_: Exception) {} })
+        )
+        for ((icon, layerId, action) in items) {
+            val active = (layerId >= 0 && currentLayer == layerId)
+            val gd = GradientDrawable().apply {
+                setColor(applyAlpha(if (active) palette.accent else palette.bgAction, alphaPct))
+                cornerRadius = cachedRadiusPx
+                if (cachedNeonBorder) setStroke(dp(1), Color.parseColor(palette.accent))
+            }
+            val tv = TextView(this).apply {
+                text = icon
+                textSize = 14f
+                gravity = Gravity.CENTER
+                setTextColor(Color.parseColor(if (active) palette.accentText else palette.textPrimary))
+                background = gd
+                layoutParams = LinearLayout.LayoutParams(0, dp(32), 1f).apply { setMargins(dp(2), 0, dp(2), 0) }
+                setOnClickListener { playSound(1); action() }
+            }
+            stripRow.addView(tv)
+        }
+    }
+
+    inner class KeyboardCanvasView(context: Context) : View(context) {
+        private val keys = ArrayList<CanvasKey>(44)
+        private val activeTouch = HashMap<Int, PointerState>()
+
+        private val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = dp(1).toFloat()
+        }
+        private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.SANS_SERIF
+        }
+
+        private var pal: ThemePalette? = null
+        private var darkTheme = false
+        private var alphaPercent = 100
+        private var rowHeightPx = 0
+        private var marginX = dp(2).toFloat()
+        private var marginY = dp(4).toFloat()
+
+        inner class PointerState(
+            val key: CanvasKey,
+            val startX: Float,
+            var lastX: Float,
+            var isSpaceTrackpad: Boolean = false,
+            var isBackSwipe: Boolean = false,
+            var popupActive: Boolean = false,
+            var selectedAltIdx: Int = 0,
+            var styledOptions: List<String> = emptyList(),
+            var pillViews: List<TextView> = emptyList(),
+            var committedLen: Int = 0,
+            var timerTask: Runnable? = null
+        )
+
+        fun configure(palette: ThemePalette, isDark: Boolean, alphaPct: Int, keyHeightDp: Int) {
+            pal = palette
+            darkTheme = isDark
+            alphaPercent = alphaPct
+            rowHeightPx = dp(keyHeightDp + 8)
+            buildKeys()
+            requestLayout()
+            invalidate()
+        }
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val w = MeasureSpec.getSize(widthMeasureSpec)
+            val h = (rowHeightPx * 4).coerceAtLeast(dp(180))
+            setMeasuredDimension(w, h)
+        }
+
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            layoutKeys(w)
+        }
+
+        private fun buildKeys() {
+            keys.clear()
+            when (currentLayer) {
+                0 -> {
+                    for (ch in "qwertyuiop") {
+                        val c = if (isShift) ch.uppercaseChar() else ch
+                        keys.add(CanvasKey("ch_$ch", transformChar(c), 0, 1f, false, baseChar = ch))
+                    }
+                    for (ch in "asdfghjklñ") {
+                        val c = if (isShift) ch.uppercaseChar() else ch
+                        keys.add(CanvasKey("ch_$ch", transformChar(c), 1, 1f, false, baseChar = ch))
+                    }
+                    keys.add(CanvasKey("shift", if (isShift) "⬆" else "⇧", 2, 1.4f, true, isAccentWhenActive = isShift, soundType = 1))
+                    for (ch in "zxcvbnm") {
+                        val c = if (isShift) ch.uppercaseChar() else ch
+                        keys.add(CanvasKey("ch_$ch", transformChar(c), 2, 1f, false, baseChar = ch))
+                    }
+                    keys.add(CanvasKey("back", "⌫", 2, 1.4f, true, soundType = 2))
+                }
+                1 -> {
+                    for (sym in listOf("1","2","3","4","5","6","7","8","9","0")) {
+                        keys.add(CanvasKey("num_$sym", transformChar(sym[0]), 0, 1f, false, baseChar = sym[0]))
+                    }
+                    for (sym in listOf("@","#","$","_","&","-","+","(",")","/")) {
+                        keys.add(CanvasKey("sym_$sym", sym, 1, 1f, false))
+                    }
+                    keys.add(CanvasKey("to_sym2", "=\\<", 2, 1.4f, true, soundType = 1))
+                    for (sym in listOf("*","\"","'",":",";","!","?")) {
+                        keys.add(CanvasKey("sym_$sym", sym, 2, 1f, false))
+                    }
+                    keys.add(CanvasKey("back", "⌫", 2, 1.4f, true, soundType = 2))
+                }
+                2 -> {
+                    for (sym in listOf("~","`","|","•","√","π","÷","×","§","Δ")) {
+                        keys.add(CanvasKey("sym2_$sym", sym, 0, 1f, false))
+                    }
+                    for (sym in listOf("£","¢","€","¥","^","°","=","{","}","\\")) {
+                        keys.add(CanvasKey("sym2_$sym", sym, 1, 1f, false))
+                    }
+                    keys.add(CanvasKey("to_sym1", "?123", 2, 1.4f, true, soundType = 1))
+                    for (sym in listOf("%","©","®","™","✓","[","]")) {
+                        keys.add(CanvasKey("sym2_$sym", sym, 2, 1f, false))
+                    }
+                    keys.add(CanvasKey("back", "⌫", 2, 1.4f, true, soundType = 2))
+                }
+            }
+
+            // Fila 4 estilo Gboard
+            keys.add(CanvasKey("mode_toggle", if (currentLayer == 0) "?123" else "ABC", 3, 1.35f, true, soundType = 1))
+            keys.add(CanvasKey("font_menu", fontLabels[currentFontMode], 3, 1.15f, true, isAccentWhenActive = (currentFontMode != 0), soundType = 1))
+            val leftP = if (currentLayer == 2) "<" else ","
+            keys.add(CanvasKey("punct_l", leftP, 3, 0.95f, true))
+            keys.add(CanvasKey("space", "espacio", 3, 3.85f, false, soundType = 1))
+            val rightP = if (currentLayer == 2) ">" else "."
+            keys.add(CanvasKey("punct_r", rightP, 3, 0.95f, true, baseChar = rightP[0]))
+            keys.add(CanvasKey("enter", "intro", 3, 1.75f, true, soundType = 1))
+
+            if (width > 0) layoutKeys(width)
+        }
+
+        private fun layoutKeys(totalW: Int) {
+            if (totalW <= 0 || rowHeightPx <= 0) return
+            for (r in 0..3) {
+                val rowKeys = keys.filter { it.row == r }
+                val totalWeight = rowKeys.sumOf { it.weight.toDouble() }.toFloat()
+                if (totalWeight <= 0f) continue
+                var curX = 0f
+                val topY = r * rowHeightPx.toFloat()
+                val botY = topY + rowHeightPx
+                for (k in rowKeys) {
+                    val kw = (k.weight / totalWeight) * totalW
+                    k.rect.set(curX + marginX, topY + marginY, curX + kw - marginX, botY - marginY)
+                    curX += kw
+                }
+            }
+        }
+
+        fun updateShiftLabelsOnly() {
+            for (k in keys) {
+                if (k.id == "shift") {
+                    k.label = if (isShift) "⬆" else "⇧"
+                } else if (k.baseChar.isLetter()) {
+                    val c = if (isShift) k.baseChar.uppercaseChar() else k.baseChar
+                    k.label = transformChar(c)
+                }
+            }
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val p = pal ?: return
+            val shadowCol = applyAlpha(p.bgKeyShadow, alphaPercent)
+            val normKeyCol = applyAlpha(p.bgKey, alphaPercent)
+            val pressKeyCol = applyAlpha(p.bgKeyPressed, alphaPercent)
+            val normActCol = applyAlpha(p.bgAction, alphaPercent)
+            val pressActCol = applyAlpha(p.bgActionPressed, alphaPercent)
+            val accentCol = Color.parseColor(p.accent)
+            val textNormCol = Color.parseColor(p.textPrimary)
+            val textAccCol = Color.parseColor(p.accentText)
+
+            shadowPaint.color = shadowCol
+            borderPaint.color = accentCol
+
+            for (i in 0 until keys.size) {
+                val k = keys[i]
+                val r = k.rect
+                if (r.isEmpty) continue
+
+                val isAccentBtn = (k.id == "font_menu" && currentFontMode != 0)
+                keyPaint.color = when {
+                    isAccentBtn -> accentCol
+                    k.isAction -> if (k.pressed) pressActCol else normActCol
+                    else -> if (k.pressed) pressKeyCol else normKeyCol
+                }
+
+                // Sombra inferior 1dp estilo iOS
+                canvas.drawRoundRect(r.left, r.top + dp(1), r.right, r.bottom + dp(1), cachedRadiusPx, cachedRadiusPx, shadowPaint)
+                canvas.drawRoundRect(r, cachedRadiusPx, cachedRadiusPx, keyPaint)
+                if (cachedNeonBorder) {
+                    canvas.drawRoundRect(r, cachedRadiusPx, cachedRadiusPx, borderPaint)
+                }
+
+                textPaint.color = when {
+                    isAccentBtn -> textAccCol
+                    k.id == "shift" && isShift -> accentCol
+                    else -> textNormCol
+                }
+                textPaint.textSize = sp(if (k.isAction && k.label.length > 2) 14f else if (k.id == "space") 15f else 21f)
+                val baseline = r.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
+                canvas.drawText(k.label, r.centerX(), baseline, textPaint)
+            }
+        }
+
+        private fun findKey(x: Float, y: Float): CanvasKey? {
+            for (i in 0 until keys.size) {
+                val k = keys[i]
+                if (x >= k.rect.left - marginX && x <= k.rect.right + marginX &&
+                    y >= k.rect.top - marginY && y <= k.rect.bottom + marginY) {
+                    return k
+                }
+            }
+            return null
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            val act = event.actionMasked
+            if (act == MotionEvent.ACTION_DOWN) {
+                parent?.requestDisallowInterceptTouchEvent(true)
+            }
+            val idx = event.actionIndex
+            val pid = event.getPointerId(idx)
+
+            when (act) {
+                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                    val x = event.getX(idx)
+                    val y = event.getY(idx)
+                    val hit = findKey(x, y) ?: return true
+                    clearOverlay()
+                    hit.pressed = true
+                    invalidate()
+                    handleKeyDown(pid, hit, x)
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    for (i in 0 until event.pointerCount) {
+                        val id = event.getPointerId(i)
+                        val st = activeTouch[id] ?: continue
+                        handleKeyMove(st, event.getX(i))
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                    val st = activeTouch.remove(pid)
+                    if (st != null) {
+                        st.key.pressed = false
+                        invalidate()
+                        handleKeyUp(st, false)
+                    }
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    for (st in activeTouch.values) {
+                        st.key.pressed = false
+                        handleKeyUp(st, true)
+                    }
+                    activeTouch.clear()
+                    invalidate()
+                }
+            }
+            return true
+        }
+
+        private fun handleKeyDown(pid: Int, k: CanvasKey, x: Float) {
+            playSound(k.soundType)
+            val st = PointerState(k, x, x)
+            activeTouch[pid] = st
+
+            when (k.id) {
+                "shift" -> {
+                    isShift = !isShift
+                    updateShiftLabelsOnly()
+                }
+                "back" -> {
+                    performDelete()
+                    val loop = object : Runnable {
+                        override fun run() {
+                            if (!st.isBackSwipe) {
+                                performDelete()
+                                mainHandler.postDelayed(this, 50)
+                            }
+                        }
+                    }
+                    st.timerTask = loop
+                    mainHandler.postDelayed(loop, 310)
+                }
+                "space" -> {
+                    val lp = Runnable { st.isSpaceTrackpad = true }
+                    st.timerTask = lp
+                    mainHandler.postDelayed(lp, 260)
+                }
+                "enter" -> sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
+                "mode_toggle" -> { currentLayer = if (currentLayer == 0) 1 else 0; renderKeyboard() }
+                "to_sym2" -> { currentLayer = 2; renderKeyboard() }
+                "to_sym1" -> { currentLayer = 1; renderKeyboard() }
+                "font_menu" -> pal?.let { showFontMenuOverlay(k.rect, it, darkTheme) }
+                "punct_l", "punct_r" -> {
+                    currentInputConnection?.commitText(k.label, 1)
+                    st.committedLen = k.label.length
+                    if (k.baseChar != '\u0000' && longPressMap.containsKey(k.baseChar)) {
+                        scheduleLongPress(st, k)
+                    }
+                }
+                else -> {
+                    val out = k.label
+                    currentInputConnection?.commitText(out, 1)
+                    st.committedLen = out.length
+                    if (isShift && k.baseChar.isLetter()) {
+                        isShift = false
+                        updateShiftLabelsOnly()
+                    }
+                    if (k.baseChar != '\u0000' && longPressMap.containsKey(k.baseChar)) {
+                        scheduleLongPress(st, k)
+                    }
+                }
+            }
+        }
+
+        private fun scheduleLongPress(st: PointerState, k: CanvasKey) {
+            val lp = Runnable {
+                val alts = longPressMap[k.baseChar] ?: return@Runnable
+                val p = pal ?: return@Runnable
+                st.popupActive = true
+                st.selectedAltIdx = 0
+                st.styledOptions = alts.map { item ->
+                    if (item.length == 1 && item[0].isLetter()) transformChar(if (isShift) item[0].uppercaseChar() else item[0]) else item
+                }
+                st.pillViews = showAlternativesOverlay(k.rect, st.styledOptions, p, darkTheme)
+            }
+            st.timerTask = lp
+            mainHandler.postDelayed(lp, 250)
+        }
+
+        private fun handleKeyMove(st: PointerState, curX: Float) {
+            val dx = curX - st.lastX
+            if (st.key.id == "space") {
+                if (!st.isSpaceTrackpad && abs(curX - st.startX) > dp(16)) {
+                    st.timerTask?.let { mainHandler.removeCallbacks(it) }
+                    st.isSpaceTrackpad = true
+                }
+                if (st.isSpaceTrackpad && abs(dx) >= dp(9)) {
+                    val steps = (dx / dp(9)).toInt()
+                    if (steps != 0) {
+                        val code = if (steps > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT
+                        repeat(abs(steps)) { sendDownUpKeyEvents(code) }
+                        st.lastX = curX
+                    }
+                }
+                return
+            }
+
+            if (st.key.id == "back") {
+                if (!st.isBackSwipe && (st.startX - curX) > dp(24)) {
+                    st.timerTask?.let { mainHandler.removeCallbacks(it) }
+                    st.isBackSwipe = true
+                    deletePreviousWord()
+                    st.lastX = curX
+                } else if (st.isBackSwipe && (st.lastX - curX) > dp(22)) {
+                    deletePreviousWord()
+                    st.lastX = curX
+                }
+                return
+            }
+
+            if (st.popupActive && st.pillViews.isNotEmpty()) {
+                val p = pal ?: return
+                val stepW = dp(36).coerceAtLeast(1)
+                val offsetIdx = ((curX - st.startX) / stepW).toInt()
+                val newIdx = offsetIdx.coerceIn(0, st.pillViews.size - 1)
+                if (newIdx != st.selectedAltIdx) {
+                    st.selectedAltIdx = newIdx
+                    for (i in st.pillViews.indices) {
+                        val tv = st.pillViews[i]
+                        val isSel = (i == newIdx)
+                        tv.setTextColor(Color.parseColor(if (isSel) p.accentText else p.textPrimary))
+                        tv.background = GradientDrawable().apply {
+                            setColor(if (isSel) Color.parseColor(p.accent) else Color.TRANSPARENT)
+                            cornerRadius = dp(8).toFloat()
+                        }
+                    }
+                }
+            }
+        }
+
+        private fun handleKeyUp(st: PointerState, cancelled: Boolean) {
+            st.timerTask?.let { mainHandler.removeCallbacks(it) }
+            if (st.key.id == "space") {
+                if (!st.isSpaceTrackpad && !cancelled) {
+                    currentInputConnection?.commitText(" ", 1)
+                }
+                return
+            }
+            if (st.popupActive) {
+                if (!cancelled && st.styledOptions.isNotEmpty()) {
+                    currentInputConnection?.deleteSurroundingText(st.committedLen, 0)
+                    currentInputConnection?.commitText(st.styledOptions[st.selectedAltIdx], 1)
+                }
+                clearOverlay()
+            }
+        }
+    }
+
+    private fun showAlternativesOverlay(anchorRect: RectF, options: List<String>, palette: ThemePalette, isDark: Boolean): List<TextView> {
+        clearOverlay()
+        val listViews = mutableListOf<TextView>()
+        val strip = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(6), dp(5), dp(6), dp(5))
+            elevation = dp(8).toFloat()
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor(if (isDark) "#2C2C2E" else "#FFFFFF"))
+                cornerRadius = dp(12).toFloat()
+                setStroke(dp(1), Color.parseColor(if (isDark) "#545458" else "#C7C7CC"))
+            }
+        }
+        for (i in options.indices) {
+            val tv = TextView(this).apply {
+                text = options[i]
+                textSize = 22f
+                gravity = Gravity.CENTER
+                setPadding(dp(11), dp(5), dp(11), dp(5))
+                setTextColor(Color.parseColor(if (i == 0) palette.accentText else palette.textPrimary))
+                background = GradientDrawable().apply {
+                    setColor(if (i == 0) Color.parseColor(palette.accent) else Color.TRANSPARENT)
+                    cornerRadius = dp(8).toFloat()
+                }
+            }
+            listViews.add(tv)
+            strip.addView(tv)
+        }
+        strip.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+        val totalW = rootContainer.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+        val leftX = (anchorRect.centerX().toInt() - strip.measuredWidth / 2).coerceIn(dp(6), (totalW - strip.measuredWidth - dp(6)).coerceAtLeast(dp(6)))
+        val topY = (stripRow.height + anchorRect.top.toInt() - strip.measuredHeight - dp(2)).coerceAtLeast(dp(2))
+        overlayLayer.addView(strip, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT).apply {
+            leftMargin = leftX; topMargin = topY
+        })
+        return listViews
+    }
+
+    private fun showFontMenuOverlay(anchorRect: RectF, palette: ThemePalette, isDark: Boolean) {
         if (overlayLayer.childCount > 0) {
-            if (overlayLayer.childCount > 0) overlayLayer.removeAllViews()
+            clearOverlay()
             return
         }
         val box = LinearLayout(this).apply {
@@ -366,33 +796,28 @@ class CustomKeyboardService : InputMethodService() {
                 setStroke(dp(1), Color.parseColor(if (isDark) "#545458" else "#C7C7CC"))
             }
         }
-        for (rowIdx in labels.indices step 3) {
+        for (rowIdx in fontLabels.indices step 3) {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             for (c in 0 until 3) {
                 val idx = rowIdx + c
-                if (idx < labels.size) {
+                if (idx < fontLabels.size) {
                     val isSel = (idx == currentFontMode)
                     val item = TextView(this).apply {
-                        text = labels[idx]
+                        text = fontLabels[idx]
                         textSize = 17f
                         gravity = Gravity.CENTER
-                        setPadding(dp(14), dp(8), dp(14), dp(8))
                         setTextColor(Color.parseColor(if (isSel) palette.accentText else palette.textPrimary))
                         background = GradientDrawable().apply {
                             setColor(if (isSel) Color.parseColor(palette.accent) else Color.parseColor(if (isDark) "#3A3A3C" else "#F2F2F7"))
                             cornerRadius = dp(9).toFloat()
                         }
-                        layoutParams = LinearLayout.LayoutParams(dp(64), dp(40)).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) }
-                    }
-                    item.tag = object : KeyActionHandler {
-                        override fun onPointerDown(view: View, rawX: Float) {
+                        layoutParams = LinearLayout.LayoutParams(dp(66), dp(40)).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) }
+                        setOnClickListener {
                             playSound(1)
                             currentFontMode = idx
-                            if (overlayLayer.childCount > 0) overlayLayer.removeAllViews()
+                            clearOverlay()
                             renderKeyboard()
                         }
-                        override fun onPointerMove(rawX: Float) {}
-                        override fun onPointerUp(cancelled: Boolean) {}
                     }
                     row.addView(item)
                 }
@@ -400,46 +825,36 @@ class CustomKeyboardService : InputMethodService() {
             box.addView(row)
         }
         box.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
-        val totalW = touchRoot.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
-        val rowView = anchor.parent as? View
-        val leftX = (anchor.left + (anchor.width - box.measuredWidth) / 2).coerceIn(dp(6), (totalW - box.measuredWidth - dp(6)).coerceAtLeast(dp(6)))
-        val topY = ((rowView?.top ?: 0) - box.measuredHeight - dp(4)).coerceAtLeast(dp(4))
+        val totalW = rootContainer.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+        val leftX = (anchorRect.centerX().toInt() - box.measuredWidth / 2).coerceIn(dp(6), (totalW - box.measuredWidth - dp(6)).coerceAtLeast(dp(6)))
+        val topY = (stripRow.height + anchorRect.top.toInt() - box.measuredHeight - dp(4)).coerceAtLeast(dp(4))
         overlayLayer.addView(box, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT).apply {
             leftMargin = leftX; topMargin = topY
         })
     }
 
-    private fun createGestureSpaceKey(palette: ThemePalette, kHeight: Int, alphaPct: Int): TextView {
-        val tv = buildBaseTextView("espacio", 4.5f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 15f, kHeight, alphaPct)
-        val handler = mainHandler
-        val stepPx = dp(11).toFloat(); var startX = 0f; var lastStepX = 0f; var movedCursor = false; var pickerShown = false
-        val pickerTask = Runnable { if (!movedCursor) { pickerShown = true; try { (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker() } catch (_: Exception) {} } }
-        tv.tag = object : KeyActionHandler {
-            override fun onPointerDown(view: View, rawX: Float) { if (overlayLayer.childCount > 0) overlayLayer.removeAllViews(); startX = rawX; lastStepX = rawX; movedCursor = false; pickerShown = false; handler.postDelayed(pickerTask, 450) }
-            override fun onPointerMove(rawX: Float) {
-                if (!movedCursor && abs(rawX - startX) > stepPx * 1.3f) { movedCursor = true; handler.removeCallbacks(pickerTask); tv.text = "<  cursor  >" }
-                if (movedCursor) {
-                    val steps = ((rawX - lastStepX) / stepPx).toInt()
-                    if (steps != 0) { lastStepX += steps * stepPx; val kc = if (steps > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT; repeat(abs(steps)) { sendDownUpKeyEvents(kc) } }
-                }
+    private fun renderEmojiPanel(palette: ThemePalette, kHeight: Int, alphaPct: Int) {
+        val wrapper = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val catRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(2), 0, dp(4)) }
+        for (i in emojiCategories.indices) {
+            val isSel = (i == currentEmojiCat)
+            val gd = GradientDrawable().apply {
+                setColor(applyAlpha(if (isSel) palette.accent else palette.bgAction, alphaPct))
+                cornerRadius = cachedRadiusPx
             }
-            override fun onPointerUp(cancelled: Boolean) { handler.removeCallbacks(pickerTask); tv.text = "espacio"; if (!cancelled && !movedCursor && !pickerShown) { playSound(1); currentInputConnection?.commitText(" ", 1) } }
-        }
-        return tv
-    }
-    private fun renderEmojiPanel(palette: ThemePalette, kHeight: Int, keyAlpha: Int) {
-        val panelHeight = dp(kHeight * 3 + 24)
-        val catRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setPadding(dp(2), dp(2), dp(2), dp(4)) }
-        emojiCategories.forEachIndexed { idx, (icon, _) ->
-            val tab = TextView(this).apply {
-                text = icon; textSize = 18f; gravity = Gravity.CENTER
-                background = GradientDrawable().apply { setColor(if (idx == currentEmojiCat) Color.parseColor(palette.accent) else Color.TRANSPARENT); cornerRadius = dp(10).toFloat() }
-                layoutParams = LinearLayout.LayoutParams(0, dp(32), 1f).apply { setMargins(dp(2), 0, dp(2), 0) }
+            val tv = TextView(this).apply {
+                text = emojiCategories[i].first
+                textSize = 16f
+                gravity = Gravity.CENTER
+                background = gd
+                layoutParams = LinearLayout.LayoutParams(0, dp(34), 1f).apply { setMargins(dp(2), 0, dp(2), 0) }
+                setOnClickListener { playSound(1); currentEmojiCat = i; renderKeyboard() }
             }
-            tab.tag = object : KeyActionHandler { override fun onPointerDown(view: View, rawX: Float) { playSound(0); currentEmojiCat = idx; renderKeyboard() }; override fun onPointerMove(rawX: Float) {}; override fun onPointerUp(cancelled: Boolean) {} }
-            catRow.addView(tab)
+            catRow.addView(tv)
         }
-        touchRoot.addView(catRow)
+        wrapper.addView(catRow)
+
+        val panelHeight = dp((kHeight + 8) * 3 - 6)
         var swipeStartX = 0f; var swipeStartY = 0f
         val scroll = object : ScrollView(this) {
             override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
@@ -457,279 +872,152 @@ class CustomKeyboardService : InputMethodService() {
                 return super.dispatchTouchEvent(ev)
             }
         }.apply { layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, panelHeight) }
-        val gridContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(4), dp(2), dp(4), dp(4)) }
+
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val emojis = emojiCategories[currentEmojiCat].second
-        for (rowIdx in emojis.indices step 8) {
+        for (idx in emojis.indices step 8) {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             for (c in 0 until 8) {
-                val eIdx = rowIdx + c
-                if (eIdx < emojis.size) {
-                    val em = emojis[eIdx]
-                    val cell = TextView(this).apply { text = em; textSize = 24f; gravity = Gravity.CENTER; layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f) }
-                    cell.tag = object : KeyActionHandler { override fun onPointerDown(view: View, rawX: Float) { playSound(0); currentInputConnection?.commitText(em, 1) }; override fun onPointerMove(rawX: Float) {}; override fun onPointerUp(cancelled: Boolean) {} }
-                    row.addView(cell)
-                } else row.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f) })
-            }
-            gridContainer.addView(row)
-        }
-        scroll.addView(gridContainer); touchRoot.addView(scroll)
-        val bottom = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(4), 0, 0) }
-        bottom.addView(createInstantKey("ABC", 2.0f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 15f, kHeight, keyAlpha, 1, onDown = { currentLayer = 0; renderKeyboard() }))
-        bottom.addView(createGestureSpaceKey(palette, kHeight, keyAlpha))
-        bottom.addView(createBackspaceKey(palette, kHeight, keyAlpha))
-        touchRoot.addView(bottom)
-    }
-    private fun renderClipboardPanel(palette: ThemePalette, kHeight: Int, keyAlpha: Int) {
-        val panelHeight = dp(kHeight * 3 + 30)
-        var swipeStartX = 0f; var swipeStartY = 0f
-        val scroll = object : ScrollView(this) {
-            override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-                when (ev.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> { swipeStartX = ev.x; swipeStartY = ev.y }
-                    MotionEvent.ACTION_UP -> {
-                        val dx = ev.x - swipeStartX; val dy = ev.y - swipeStartY
-                        if (abs(dx) > dp(52) && abs(dx) > abs(dy) * 1.4f) {
-                            val total = emojiCategories.size
-                            currentEmojiCat = if (dx < 0) (currentEmojiCat + 1) % total else (currentEmojiCat - 1 + total) % total
-                            playSound(1); renderKeyboard(); return true
-                        }
+                val tv = TextView(this).apply {
+                    text = if (idx + c < emojis.size) emojis[idx + c] else ""
+                    textSize = 23f
+                    gravity = Gravity.CENTER
+                    layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f)
+                    if (text.isNotEmpty()) {
+                        setOnClickListener { playSound(0); currentInputConnection?.commitText(text, 1) }
                     }
                 }
-                return super.dispatchTouchEvent(ev)
+                row.addView(tv)
             }
-        }.apply { layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, panelHeight) }
-        val listLayout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(4), dp(2), dp(4), dp(4)) }
-        val ordered = clipboardHistory.sortedByDescending { pinnedClips.contains(it) }
-        if (ordered.isEmpty()) {
-            listLayout.addView(TextView(this).apply { text = "Historial vacio. Copia cualquier texto para verlo aqui."; textSize = 14f; gravity = Gravity.CENTER; setTextColor(Color.parseColor(palette.textPrimary)); setPadding(dp(12), dp(36), dp(12), dp(36)) })
+            grid.addView(row)
+        }
+        scroll.addView(grid)
+        wrapper.addView(scroll)
+
+        val bottomBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(4), 0, 0) }
+        bottomBar.addView(makePanelBtn("ABC", 1.8f, palette.bgAction, palette.textPrimary, kHeight, alphaPct) { currentLayer = 0; renderKeyboard() })
+        bottomBar.addView(makePanelBtn("espacio", 5.2f, palette.bgKey, palette.textPrimary, kHeight, alphaPct) { currentInputConnection?.commitText(" ", 1) })
+        bottomBar.addView(makePanelBtn("⌫", 1.8f, palette.bgAction, palette.textPrimary, kHeight, alphaPct) { playSound(2); performDelete() })
+        wrapper.addView(bottomBar)
+
+        panelContainer.addView(wrapper)
+    }
+
+    private fun renderClipboardPanel(palette: ThemePalette, kHeight: Int, alphaPct: Int) {
+        val wrapper = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        val cur = cm?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim()
+        if (!cur.isNullOrEmpty() && !clipHistory.contains(cur)) clipHistory.add(0, cur)
+
+        val allItems = (pinnedClips.toList() + clipHistory.filter { !pinnedClips.contains(it) }).distinct()
+        val panelHeight = dp((kHeight + 8) * 3 + 28)
+        val scroll = ScrollView(this).apply { layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, panelHeight) }
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(4), dp(2), dp(4), dp(4)) }
+
+        if (allItems.isEmpty()) {
+            list.addView(TextView(this).apply {
+                text = "Portapapeles vacio. Copia cualquier texto para verlo aqui."
+                setTextColor(Color.parseColor(palette.textPrimary))
+                textSize = 14f
+                gravity = Gravity.CENTER
+                setPadding(dp(12), dp(32), dp(12), dp(32))
+            })
         } else {
-            for (clip in ordered) {
-                val isPinned = pinnedClips.contains(clip)
-                val card = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(10), dp(8), dp(8), dp(8))
-                    background = GradientDrawable().apply { setColor(applyAlpha(palette.bgKey, keyAlpha)); cornerRadius = dp(10).toFloat(); if (isPinned) setStroke(dp(1), Color.parseColor(palette.accent)) }
-                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { setMargins(0, dp(3), 0, dp(3)) }
-                }
-                val tvText = TextView(this).apply { text = (if (isPinned) "\uD83D\uDCCC " else "") + clip; maxLines = 2; textSize = 14f; setTextColor(Color.parseColor(palette.textPrimary)); layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f) }
-                tvText.tag = object : KeyActionHandler { override fun onPointerDown(view: View, rawX: Float) { playSound(0); currentInputConnection?.commitText(clip, 1) }; override fun onPointerMove(rawX: Float) {}; override fun onPointerUp(cancelled: Boolean) {} }
-                val pinBtn = TextView(this).apply { text = if (isPinned) "\u2605" else "\u2606"; textSize = 18f; gravity = Gravity.CENTER; setTextColor(Color.parseColor(if (isPinned) palette.accent else palette.textPrimary)); setPadding(dp(10), dp(4), dp(10), dp(4)) }
-                pinBtn.tag = object : KeyActionHandler { override fun onPointerDown(view: View, rawX: Float) { playSound(1); if (pinnedClips.contains(clip)) pinnedClips.remove(clip) else pinnedClips.add(clip); saveClipboardState(); renderKeyboard() }; override fun onPointerMove(rawX: Float) {}; override fun onPointerUp(cancelled: Boolean) {} }
-                card.addView(tvText); card.addView(pinBtn); listLayout.addView(card)
-            }
-        }
-        scroll.addView(listLayout); touchRoot.addView(scroll)
-        val bottom = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(4), 0, 0) }
-        bottom.addView(createInstantKey("ABC", 2.0f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 15f, kHeight, keyAlpha, 1, onDown = { currentLayer = 0; renderKeyboard() }))
-        bottom.addView(createInstantKey("Limpiar no fijados", 4.5f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 14f, kHeight, keyAlpha, 1, onDown = { clipboardHistory.retainAll { pinnedClips.contains(it) }; saveClipboardState(); renderKeyboard() }))
-        bottom.addView(createBackspaceKey(palette, kHeight, keyAlpha))
-        touchRoot.addView(bottom)
-    }
-    private fun renderLetters(palette: ThemePalette, kHeight: Int, isDark: Boolean, alphaPct: Int) {
-        for (row in listOf("qwertyuiop", "asdfghjklñ")) {
-            val rowLayout = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            for (ch in row) addLetterKey(rowLayout, ch, palette, kHeight, isDark, alphaPct)
-            touchRoot.addView(rowLayout)
-        }
-        val row3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val sBtn = createInstantKey(if (isShift) "\u2B06" else "\u21E7", 1.4f, if (isShift) palette.bgKey else palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, if (isShift) palette.accent else palette.textPrimary, 18f, kHeight, alphaPct, 1, onDown = { isShift = !isShift; updateShiftFast() })
-        shiftKeyView = sBtn; row3.addView(sBtn)
-        for (ch in "zxcvbnm") addLetterKey(row3, ch, palette, kHeight, isDark, alphaPct)
-        row3.addView(createBackspaceKey(palette, kHeight, alphaPct))
-        touchRoot.addView(row3)
-    }
-    private fun addLetterKey(parent: LinearLayout, baseCh: Char, palette: ThemePalette, kHeight: Int, isDark: Boolean, alphaPct: Int) {
-        val tvKey = buildBaseTextView(transformChar(if (isShift) baseCh.uppercaseChar() else baseCh), 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 21f, kHeight, alphaPct)
-        letterKeys.add(Pair(tvKey, baseCh))
-        val handler = mainHandler
-        var popupActive = false; var selectedIdx = 0; var styledOptions: List<String> = emptyList(); var pillViews: List<TextView> = emptyList(); var committedLen = 0
-        val longPressTask = Runnable {
-            val rawAlts = longPressMap[baseCh]
-            if (!rawAlts.isNullOrEmpty()) {
-                popupActive = true; selectedIdx = 0
-                styledOptions = rawAlts.map { s -> if (s.length == 1) transformChar(if (isShift && s[0].isLetter()) s[0].uppercaseChar() else s[0]) else s }
-                pillViews = showAlternativesOverlay(tvKey, styledOptions, palette, isDark)
-            }
-        }
-        tvKey.tag = object : KeyActionHandler {
-            override fun onPointerDown(view: View, rawX: Float) {
-                if (overlayLayer.childCount > 0) overlayLayer.removeAllViews(); popupActive = false; playSound(0)
-                val styledCh = transformChar(if (isShift) baseCh.uppercaseChar() else baseCh)
-                currentInputConnection?.commitText(styledCh, 1); committedLen = styledCh.length
-                if (isShift) { isShift = false; updateShiftFast() }
-                if (longPressMap.containsKey(baseCh)) handler.postDelayed(longPressTask, 260)
-            }
-            override fun onPointerMove(rawX: Float) {
-                if (popupActive && pillViews.isNotEmpty()) {
-                    var newIdx = selectedIdx; val loc = IntArray(2)
-                    for (i in pillViews.indices) { pillViews[i].getLocationOnScreen(loc); if (rawX >= loc[0] && rawX <= loc[0] + pillViews[i].width) { newIdx = i; break } }
-                    val firstLoc = IntArray(2).also { pillViews.first().getLocationOnScreen(it) }
-                    val lastLoc = IntArray(2).also { pillViews.last().getLocationOnScreen(it) }
-                    if (rawX < firstLoc[0]) newIdx = 0
-                    if (rawX > lastLoc[0] + pillViews.last().width) newIdx = pillViews.size - 1
-                    if (newIdx != selectedIdx) {
-                        selectedIdx = newIdx
-                        for (i in pillViews.indices) {
-                            val tv = pillViews[i]; val isSel = (i == selectedIdx)
-                            tv.setTextColor(Color.parseColor(if (isSel) palette.accentText else palette.textPrimary))
-                            tv.background = GradientDrawable().apply { setColor(if (isSel) Color.parseColor(palette.accent) else Color.TRANSPARENT); cornerRadius = dp(8).toFloat() }
-                        }
+            for (item in allItems) {
+                val isPinned = pinnedClips.contains(item)
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(10), dp(8), dp(8), dp(8))
+                    background = GradientDrawable().apply {
+                        setColor(applyAlpha(palette.bgKey, alphaPct))
+                        cornerRadius = cachedRadiusPx
+                        if (isPinned) setStroke(dp(1), Color.parseColor(palette.accent))
+                    }
+                    layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                        setMargins(0, dp(2), 0, dp(2))
                     }
                 }
+                val txtView = TextView(this).apply {
+                    text = item
+                    maxLines = 2
+                    textSize = 14f
+                    setTextColor(Color.parseColor(palette.textPrimary))
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    setOnClickListener { playSound(0); currentInputConnection?.commitText(item, 1) }
+                }
+                val pinView = TextView(this).apply {
+                    text = if (isPinned) "📌" else "📍"
+                    textSize = 16f
+                    setPadding(dp(8), dp(4), dp(6), dp(4))
+                    setOnClickListener {
+                        playSound(1)
+                        if (pinnedClips.contains(item)) pinnedClips.remove(item) else pinnedClips.add(item)
+                        renderKeyboard()
+                    }
+                }
+                row.addView(txtView)
+                row.addView(pinView)
+                list.addView(row)
             }
-            override fun onPointerUp(cancelled: Boolean) {
-                tvKey.isPressed = false; handler.removeCallbacks(longPressTask)
-                if (popupActive) { if (!cancelled && styledOptions.isNotEmpty()) { currentInputConnection?.deleteSurroundingText(committedLen, 0); currentInputConnection?.commitText(styledOptions[selectedIdx], 1) }; if (overlayLayer.childCount > 0) overlayLayer.removeAllViews(); popupActive = false }
-            }
         }
-        parent.addView(tvKey)
-    }
-    private fun showAlternativesOverlay(anchor: View, options: List<String>, palette: ThemePalette, isDark: Boolean): List<TextView> {
-        if (overlayLayer.childCount > 0) overlayLayer.removeAllViews()
-        val listViews = mutableListOf<TextView>()
-        val strip = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(6), dp(5), dp(6), dp(5)); elevation = dp(8).toFloat(); background = GradientDrawable().apply { setColor(Color.parseColor(if (isDark) "#2C2C2E" else "#FFFFFF")); cornerRadius = dp(12).toFloat(); setStroke(dp(1), Color.parseColor(if (isDark) "#545458" else "#C7C7CC")) } }
-        for (i in options.indices) {
-            val tv = TextView(this).apply { text = options[i]; textSize = 22f; gravity = Gravity.CENTER; setPadding(dp(12), dp(5), dp(12), dp(5)); setTextColor(Color.parseColor(if (i == 0) palette.accentText else palette.textPrimary)); background = GradientDrawable().apply { setColor(if (i == 0) Color.parseColor(palette.accent) else Color.TRANSPARENT); cornerRadius = dp(8).toFloat() } }
-            listViews.add(tv); strip.addView(tv)
-        }
-        strip.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
-        val totalW = touchRoot.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
-        val leftX = (anchor.left + (anchor.width - strip.measuredWidth) / 2).coerceIn(dp(6), (totalW - strip.measuredWidth - dp(6)).coerceAtLeast(dp(6)))
-        val topY = (((anchor.parent as? View)?.top ?: 0) - strip.measuredHeight - dp(2)).coerceAtLeast(dp(2))
-        overlayLayer.addView(strip, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT).apply { leftMargin = leftX; topMargin = topY })
-        return listViews
-    }
-    private fun renderNumbers(palette: ThemePalette, kHeight: Int, alphaPct: Int) {
-        val r1 = listOf("1","2","3","4","5","6","7","8","9","0")
-        val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        for (sym in r1) {
-            val disp = transformChar(sym[0])
-            row1.addView(createInstantKey(disp, 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 21f, kHeight, alphaPct, 0, onDown = {
-                if (overlayLayer.childCount > 0) overlayLayer.removeAllViews(); currentInputConnection?.commitText(transformChar(sym[0]), 1)
-            }))
-        }
-        touchRoot.addView(row1)
+        scroll.addView(list)
+        wrapper.addView(scroll)
 
-        val r2 = listOf("@","#","$","_","&","-","+","(",")","/")
-        val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        for (sym in r2) {
-            row2.addView(createInstantKey(sym, 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 21f, kHeight, alphaPct, 0, onDown = {
-                if (overlayLayer.childCount > 0) overlayLayer.removeAllViews(); currentInputConnection?.commitText(sym, 1)
-            }))
-        }
-        touchRoot.addView(row2)
+        val bottomBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(4), 0, 0) }
+        bottomBar.addView(makePanelBtn("ABC", 2.0f, palette.bgAction, palette.textPrimary, kHeight, alphaPct) { currentLayer = 0; renderKeyboard() })
+        bottomBar.addView(makePanelBtn("Limpiar historial", 4.5f, palette.bgAction, palette.textPrimary, kHeight, alphaPct) { clipHistory.clear(); renderKeyboard() })
+        bottomBar.addView(makePanelBtn("⌫", 1.8f, palette.bgAction, palette.textPrimary, kHeight, alphaPct) { playSound(2); performDelete() })
+        wrapper.addView(bottomBar)
 
-        val row3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        row3.addView(createInstantKey("=\\<", 1.4f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 14f, kHeight, alphaPct, 1, onDown = {
-            if (overlayLayer.childCount > 0) overlayLayer.removeAllViews(); currentLayer = 2; renderKeyboard()
-        }))
-        for (sym in listOf("*","\"","'",":",";","!","?")) {
-            row3.addView(createInstantKey(sym, 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 21f, kHeight, alphaPct, 0, onDown = {
-                if (overlayLayer.childCount > 0) overlayLayer.removeAllViews(); currentInputConnection?.commitText(sym, 1)
-            }))
-        }
-        row3.addView(createBackspaceKey(palette, kHeight, alphaPct))
-        touchRoot.addView(row3)
+        panelContainer.addView(wrapper)
     }
 
-    private fun renderSymbols(palette: ThemePalette, kHeight: Int, alphaPct: Int) {
-        val r1 = listOf("~","`","|","\u2022","\u221A","\u03C0","\u00F7","\u00D7","\u00A7","\u0394")
-        val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        for (sym in r1) {
-            row1.addView(createInstantKey(sym, 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 20f, kHeight, alphaPct, 0, onDown = {
-                if (overlayLayer.childCount > 0) overlayLayer.removeAllViews(); currentInputConnection?.commitText(sym, 1)
-            }))
+    private fun makePanelBtn(label: String, weight: Float, bgHex: String, textHex: String, kHeight: Int, alphaPct: Int, onClick: () -> Unit): TextView {
+        val gd = GradientDrawable().apply {
+            setColor(applyAlpha(bgHex, alphaPct))
+            cornerRadius = cachedRadiusPx
         }
-        touchRoot.addView(row1)
-
-        val r2 = listOf("\u00A3","\u00A2","\u20AC","\u00A5","^","\u00B0","=","{","}","\\")
-        val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        for (sym in r2) {
-            row2.addView(createInstantKey(sym, 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 20f, kHeight, alphaPct, 0, onDown = {
-                if (overlayLayer.childCount > 0) overlayLayer.removeAllViews(); currentInputConnection?.commitText(sym, 1)
-            }))
+        return TextView(this).apply {
+            text = label
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor(textHex))
+            background = gd
+            layoutParams = LinearLayout.LayoutParams(0, dp(kHeight), weight).apply { setMargins(dp(2), 0, dp(2), 0) }
+            setOnClickListener { playSound(1); onClick() }
         }
-        touchRoot.addView(row2)
-
-        val row3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        row3.addView(createInstantKey("?123", 1.4f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 14f, kHeight, alphaPct, 1, onDown = {
-            if (overlayLayer.childCount > 0) overlayLayer.removeAllViews(); currentLayer = 1; renderKeyboard()
-        }))
-        for (sym in listOf("%","\u00A9","\u00AE","\u2122","\u2713","[","]")) {
-            row3.addView(createInstantKey(sym, 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 20f, kHeight, alphaPct, 0, onDown = {
-                if (overlayLayer.childCount > 0) overlayLayer.removeAllViews(); currentInputConnection?.commitText(sym, 1)
-            }))
-        }
-        row3.addView(createBackspaceKey(palette, kHeight, alphaPct))
-        touchRoot.addView(row3)
     }
 
-    private fun createBackspaceKey(palette: ThemePalette, kHeight: Int, alphaPct: Int): TextView {
-        val tv = buildBaseTextView("\u232B", 1.4f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 18f, kHeight, alphaPct)
-        val handler = mainHandler
-        val wordStepPx = dp(24).toFloat(); var startX = 0f; var lastWordX = 0f; var swipeDeleting = false
-        val deleteLoop = object : Runnable { override fun run() { if (!swipeDeleting) { performDelete(); handler.postDelayed(this, 55) } } }
-        tv.tag = object : KeyActionHandler {
-            override fun onPointerDown(view: View, rawX: Float) { if (overlayLayer.childCount > 0) overlayLayer.removeAllViews(); startX = rawX; lastWordX = rawX; swipeDeleting = false; playSound(2); performDelete(); handler.postDelayed(deleteLoop, 320) }
-            override fun onPointerMove(rawX: Float) {
-                if (!swipeDeleting && (startX - rawX) > wordStepPx) { swipeDeleting = true; handler.removeCallbacks(deleteLoop); lastWordX = rawX; performDeleteWord() }
-                else if (swipeDeleting && (lastWordX - rawX) >= wordStepPx) { lastWordX = rawX; playSound(2); performDeleteWord() }
-            }
-            override fun onPointerUp(cancelled: Boolean) { swipeDeleting = false; handler.removeCallbacks(deleteLoop) }
-        }
-        return tv
-    }
-    private fun performDeleteWord() {
-        val ic = currentInputConnection ?: return
-        val before = ic.getTextBeforeCursor(40, 0)?.toString() ?: return
-        if (before.isEmpty()) return
-        var idx = before.length - 1
-        while (idx >= 0 && before[idx].isWhitespace()) idx--
-        while (idx >= 0 && !before[idx].isWhitespace()) idx--
-        val delCount = before.length - 1 - idx
-        if (delCount > 0) ic.deleteSurroundingText(delCount, 0)
-    }
     private fun performDelete() {
         val ic = currentInputConnection ?: return
         val before = ic.getTextBeforeCursor(4, 0)
         var deleteLen = 1
         if (!before.isNullOrEmpty()) {
-            var idx = before.length - 1; var count = 0
+            var idx = before.length - 1
+            var count = 0
             if (Character.getType(before[idx]) == Character.NON_SPACING_MARK.toInt() && idx > 0) { count++; idx-- }
             if (idx >= 1 && Character.isLowSurrogate(before[idx]) && Character.isHighSurrogate(before[idx - 1])) count += 2 else count += 1
             deleteLen = count
         }
         ic.deleteSurroundingText(deleteLen, 0)
     }
-    private fun createInstantKey(label: CharSequence, weight: Float, bgHex: String, shadowHex: String, pressedHex: String, textColorHex: String, textSizeSp: Float, heightDp: Int, alphaPct: Int, soundType: Int, onDown: () -> Unit, onLong: (() -> Unit)? = null): TextView {
-        val tv = buildBaseTextView(label, weight, bgHex, shadowHex, pressedHex, textColorHex, textSizeSp, heightDp, alphaPct)
-        val handler = mainHandler; var longTriggered = false
-        val lpTask = Runnable { longTriggered = true; onLong?.invoke() }
-        tv.tag = object : KeyActionHandler {
-            override fun onPointerDown(view: View, rawX: Float) { longTriggered = false; playSound(soundType); if (onLong != null) handler.postDelayed(lpTask, 350) else onDown() }
-            override fun onPointerMove(rawX: Float) {}; override fun onPointerUp(cancelled: Boolean) { handler.removeCallbacks(lpTask); if (onLong != null && !longTriggered && !cancelled) onDown() }
-        }
-        return tv
+
+    private fun deletePreviousWord() {
+        val ic = currentInputConnection ?: return
+        val before = ic.getTextBeforeCursor(32, 0) ?: return
+        if (before.isEmpty()) return
+        var i = before.length - 1
+        while (i >= 0 && before[i].isWhitespace()) i--
+        while (i >= 0 && !before[i].isWhitespace()) i--
+        val del = before.length - 1 - i
+        if (del > 0) ic.deleteSurroundingText(del, 0)
     }
-    private fun buildBaseTextView(label: CharSequence, weight: Float, bgHex: String, shadowHex: String, pressedHex: String, textColorHex: String, textSizeSp: Float, heightDp: Int, alphaPct: Int): TextView {
-        val strokeColor = if (cachedNeonBorder) activePalette?.let { Color.parseColor(it.accent) } ?: 0 else 0
-        val gd = GradientDrawable().apply {
-            setColor(applyAlpha(bgHex, alphaPct))
-            cornerRadius = cachedRadiusPx
-            if (strokeColor != 0) setStroke(dp(1), strokeColor)
-        }
-        return TextView(this).apply {
-            text = label; textSize = textSizeSp; typeface = Typeface.SANS_SERIF
-            setTextColor(Color.parseColor(textColorHex)); background = gd
-            gravity = Gravity.CENTER; includeFontPadding = false; isSoundEffectsEnabled = false
-            setPadding(0, 0, 0, 0)
-            layoutParams = LinearLayout.LayoutParams(0, dp(heightDp), weight).apply { setMargins(dp(2), dp(4), dp(2), dp(4)) }
-        }
-    }
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
     private fun playSound(type: Int) {
         if (!prefSoundEnabled || prefSoundVol <= 0f) return
-        val now = android.os.SystemClock.uptimeMillis()
-        if (type == 0 && now - lastSoundTimeMs < 28L) return
+        val now = SystemClock.uptimeMillis()
+        if (type == 0 && now - lastSoundTimeMs < 18L) return
         lastSoundTimeMs = now
         val sid = when (type) {
             1 -> if (spaceSoundId != 0) spaceSoundId else clickSoundId
@@ -742,6 +1030,7 @@ class CustomKeyboardService : InputMethodService() {
             audioHandler.post { soundPool.play(sid, vol, vol, prio, 0, 1.0f) }
         }
     }
+
     private fun transformChar(c: Char): String = when (currentFontMode) {
         1 -> boldMap[c] ?: c.toString()
         2 -> scriptMap[c] ?: c.toString()
@@ -753,10 +1042,16 @@ class CustomKeyboardService : InputMethodService() {
         8 -> circledMap[c] ?: c.toString()
         else -> c.toString()
     }
-    override fun onFinishInputView(finishingInput: Boolean) {
-        mainHandler.removeCallbacksAndMessages(null)
-        super.onFinishInputView(finishingInput)
-    }
 
-    override fun onDestroy() { (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)?.let { cm -> clipListener?.let { cm.removePrimaryClipChangedListener(it) } }; audioThread.quitSafely(); soundPool.release(); super.onDestroy() }
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+    private fun sp(value: Float): Float = value * resources.displayMetrics.scaledDensity
+
+    override fun onDestroy() {
+        clipListener?.let {
+            try { (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)?.removePrimaryClipChangedListener(it) } catch (_: Exception) {}
+        }
+        audioThread.quitSafely()
+        soundPool.release()
+        super.onDestroy()
+    }
 }
