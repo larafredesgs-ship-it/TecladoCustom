@@ -178,6 +178,11 @@ class CustomKeyboardService : InputMethodService() {
     }
 
     private fun refreshCache() {
+        val learnPrefs = getSharedPreferences("keyboard_learning", Context.MODE_PRIVATE)
+        if (learnedWordsCount.isEmpty()) {
+            learnPrefs.getStringSet("learned_words", emptySet())?.forEach { learnedWordsCount[it] = 2 }
+            ignoredAutoWords.addAll(learnPrefs.getStringSet("ignored_words", emptySet()) ?: emptySet())
+        }
         val prefs = getSharedPreferences("keyboard_prefs", Context.MODE_PRIVATE)
         prefSoundEnabled = prefs.getBoolean("sound_enabled", true)
         prefSoundVol = prefs.getInt("sound_volume", 85) / 100f
@@ -843,7 +848,9 @@ class CustomKeyboardService : InputMethodService() {
                 "to_sym1" -> { currentLayer = 1; renderKeyboard() }
                 "font_menu" -> pal?.let { showFontMenuOverlay(k.rect, it, darkTheme) }
                 "punct_l", "punct_r" -> {
+                    val preWord = currentInputConnection?.getTextBeforeCursor(28, 0)?.toString()?.takeLastWhile { it.isLetter() } ?: ""
                     applyAutoAccentBeforeSeparator()
+                    if (lastAutoCorrectedFrom == null && preWord.isNotEmpty()) recordTypedWordForLearning(preWord)
                     currentInputConnection?.commitText(k.label, 1)
                     st.committedLen = k.label.length
                     if (k.baseChar != '\u0000' && longPressMap.containsKey(k.baseChar)) {
@@ -1261,6 +1268,8 @@ class CustomKeyboardService : InputMethodService() {
         }
     }
 
+    private val learnedWordsCount = HashMap<String, Int>()
+    private val ignoredAutoWords = HashSet<String>()
     private var lastAutoCorrectedFrom: String? = null
     private var lastAutoCorrectedTo: String? = null
 
@@ -1273,7 +1282,19 @@ class CustomKeyboardService : InputMethodService() {
         "paso" to "pasó", "llego" to "llegó", "salio" to "salió", "volvio" to "volvió",
         "funciono" to "funcionó", "termino" to "terminó", "empezo" to "empezó", "comenzo" to "comenzó",
         "envio" to "envió", "mando" to "mandó", "pidio" to "pidió",
-        "dia" to "día", "dias" to "días", "tio" to "tío", "tia" to "tía", "frio" to "frío",
+        "dia" to "día",
+            "qie" to "que", "qe" to "que", "porq" to "porque", "xq" to "porque",
+            "tmb" to "también", "tambien" to "también", "intante" to "instante",
+            "exquisites" to "exquisitez", "enserio" to "en serio", "osea" to "o sea",
+            "haci" to "así", "asi" to "así", "aqui" to "aquí", "ahi" to "ahí",
+            "alla" to "allá", "mas" to "más", "esta" to "está", "estan" to "están",
+            "estoy" to "estoy", "cancion" to "canción", "corazon" to "corazón",
+            "razon" to "razón", "perdon" to "perdón", "informacion" to "información",
+            "aplicacion" to "aplicación", "configuracion" to "configuración",
+            "telefono" to "teléfono", "numero" to "número", "pagina" to "página",
+            "rapido" to "rápido", "facil" to "fácil", "dificil" to "difícil",
+            "ultimo" to "último", "unico" to "único", "publico" to "público",
+            "musica" to "música", "video" to "video", "codigo" to "código", "dias" to "días", "tio" to "tío", "tia" to "tía", "frio" to "frío",
         "vacio" to "vacío", "mio" to "mío", "mia" to "mía", "energia" to "energía",
         "todavia" to "todavía", "habia" to "había", "tenia" to "tenía", "sabia" to "sabía",
         "podia" to "podía", "queria" to "quería", "debia" to "debía", "venia" to "venía",
@@ -1317,14 +1338,52 @@ class CustomKeyboardService : InputMethodService() {
             else -> correctedLower
         }
         val styledOut = if (currentFontMode == 0) cased else cased.map { transformChar(it) }.joinToString("")
+        val lowerRaw = rawWord.lowercase()
+        if (ignoredAutoWords.contains(lowerRaw) || (learnedWordsCount[lowerRaw] ?: 0) >= 2) {
+            lastAutoCorrectedFrom = null
+            lastAutoCorrectedTo = null
+            return
+        }
         ic.deleteSurroundingText(rawWord.length, 0)
         ic.commitText(styledOut, 1)
         lastAutoCorrectedFrom = rawWord
-        lastAutoCorrectedTo = styledOut + " "
+        lastAutoCorrectedTo = styledOut
+    }
+
+    private fun recordTypedWordForLearning(word: String) {
+        val clean = word.lowercase().trim()
+        if (clean.length < 3 || !clean.all { it.isLetter() }) return
+        val next = (learnedWordsCount[clean] ?: 0) + 1
+        learnedWordsCount[clean] = next
+        if (next == 2) {
+            getSharedPreferences("keyboard_learning", Context.MODE_PRIVATE)
+                .edit()
+                .putStringSet("learned_words", learnedWordsCount.filterValues { it >= 2 }.keys)
+                .apply()
+        }
     }
 
     private fun performDelete() {
         val ic = currentInputConnection ?: return
+        val orig = lastAutoCorrectedFrom
+        val corr = lastAutoCorrectedTo
+        if (orig != null && corr != null) {
+            val checkBefore = ic.getTextBeforeCursor(corr.length + 1, 0)?.toString() ?: ""
+            if (checkBefore == corr + " " || checkBefore == corr) {
+                ic.deleteSurroundingText(checkBefore.length, 0)
+                ic.commitText(orig, 1)
+                ignoredAutoWords.add(orig.lowercase())
+                getSharedPreferences("keyboard_learning", Context.MODE_PRIVATE)
+                    .edit()
+                    .putStringSet("ignored_words", ignoredAutoWords)
+                    .apply()
+                lastAutoCorrectedFrom = null
+                lastAutoCorrectedTo = null
+                return
+            }
+            lastAutoCorrectedFrom = null
+            lastAutoCorrectedTo = null
+        }
         val before = ic.getTextBeforeCursor(4, 0)
         var deleteLen = 1
         if (!before.isNullOrEmpty()) {
