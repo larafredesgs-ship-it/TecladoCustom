@@ -844,6 +844,7 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
                     mainHandler.postDelayed(loop, 310)
                 }
                 "space" -> {
+                applyAutoAccentBeforeSeparator()
                     val lp = Runnable { st.isSpaceTrackpad = true }
                     st.timerTask = lp
                     mainHandler.postDelayed(lp, 260)
@@ -1514,7 +1515,7 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         val rawWord = before.substring(start)
         if (rawWord.length < 2) return
         val lower = rawWord.lowercase()
-        val correctedLower = autoAccentMap[lower] ?: findBestGboardCorrection(lower) ?: when {
+        val correctedLower = quickTyposMap[lower] ?: autoAccentMap[lower] ?: findBestGboardCorrection(lower) ?: when {
             lower.endsWith("cion") && lower.length >= 5 -> lower.dropLast(4) + "ción"
             lower.endsWith("sion") && lower.length >= 5 -> lower.dropLast(4) + "sión"
             else -> null
