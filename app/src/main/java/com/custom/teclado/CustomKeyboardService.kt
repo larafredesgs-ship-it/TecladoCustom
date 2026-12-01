@@ -33,6 +33,8 @@ import java.util.Locale
 class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellCheckerSessionListener {
     private lateinit var soundPool: SoundPool
     private var clickSoundId: Int = 0
+    private var spaceSoundId: Int = 0
+    private var deleteSoundId: Int = 0
     private var loadedCustomAudioTime: Long = -1L
     private var currentFontMode = 0
     private var currentLayer = 0
@@ -141,6 +143,8 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
             }
         } else if (loadedCustomAudioTime != 0L) {
             clickSoundId = soundPool.load(this, R.raw.key_click, 1)
+            spaceSoundId = soundPool.load(this, R.raw.key_space, 1)
+            deleteSoundId = soundPool.load(this, R.raw.key_delete, 1)
             loadedCustomAudioTime = 0L
         }
     }
@@ -234,7 +238,7 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
 
         val bottomRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(2), 0, 0) }
         bottomRow.addView(createIosButton(if (currentLayer == 0) "123" else "ABC", 1.35f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 15f, kHeight, keyAlpha) {
-            triggerFeedback(); currentLayer = if (currentLayer == 0) 1 else 0; renderKeyboard()
+            triggerFeedback(1); currentLayer = if (currentLayer == 0) 1 else 0; renderKeyboard()
         })
         val globeBtn = createIosButton("🌐", 1.15f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 16f, kHeight, keyAlpha) {
             triggerFeedback(); (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker()
@@ -250,10 +254,10 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         bottomRow.addView(fontBtn)
 
         bottomRow.addView(createIosButton("espacio", 4.3f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 15f, kHeight, keyAlpha) {
-            triggerFeedback(); commitWordBoundary(" ", true)
+            triggerFeedback(1); commitWordBoundary(" ", true)
         })
         bottomRow.addView(createIosButton("intro", 1.85f, palette.accent, palette.bgKeyShadow, palette.accent, palette.accentText, 15f, kHeight, 100) {
-            triggerFeedback(); currentWord.clear(); topAutoSuggestion = null; sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
+            triggerFeedback(1); currentWord.clear(); topAutoSuggestion = null; sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
         })
         rootContainer.addView(bottomRow)
     }
@@ -272,7 +276,7 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         }
         val row3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val shiftBtn = createIosButton(if (isShift) "⬆" else "⇧", 1.35f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, if (isShift) palette.accent else palette.textPrimary, 18f, kHeight, alphaPct) {
-            triggerFeedback(); isShift = !isShift; updateShiftLabelsOnly()
+            triggerFeedback(1); isShift = !isShift; updateShiftLabelsOnly()
         }
         shiftButtonRef = shiftBtn
         row3.addView(shiftBtn)
@@ -453,7 +457,7 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
             rootContainer.addView(rowLayout)
         }
         val row3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        row3.addView(createIosButton("#+=", 1.35f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 14f, kHeight, alphaPct) { triggerFeedback(); currentLayer = 2; renderKeyboard() })
+        row3.addView(createIosButton("#+=", 1.35f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 14f, kHeight, alphaPct) { triggerFeedback(1); currentLayer = 2; renderKeyboard() })
         for (sym in listOf(".",",","?","!","'","¿","¡")) {
             val btn = createIosButton(sym, 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 20f, kHeight, alphaPct) {}
             attachSymbolTouch(btn, sym, palette, isDark); row3.addView(btn)
@@ -471,7 +475,7 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
             rootContainer.addView(rowLayout)
         }
         val row3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        row3.addView(createIosButton("123", 1.35f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 14f, kHeight, alphaPct) { triggerFeedback(); currentLayer = 1; renderKeyboard() })
+        row3.addView(createIosButton("123", 1.35f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 14f, kHeight, alphaPct) { triggerFeedback(1); currentLayer = 1; renderKeyboard() })
         for (sym in listOf(".",",","?","!","'","°","√")) {
             val btn = createIosButton(sym, 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 20f, kHeight, alphaPct) {}
             attachSymbolTouch(btn, sym, palette, isDark); row3.addView(btn)
@@ -530,7 +534,7 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         val deleteRunnable = object : Runnable { override fun run() { performDelete(); handler.postDelayed(this, 55) } }
         btn.setOnTouchListener { v, event ->
             when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { overlayLayer.removeAllViews(); v.isPressed = true; triggerFeedback(); performDelete(); handler.postDelayed(deleteRunnable, 320); true }
+                MotionEvent.ACTION_DOWN -> { overlayLayer.removeAllViews(); v.isPressed = true; triggerFeedback(2); performDelete(); handler.postDelayed(deleteRunnable, 320); true }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { v.isPressed = false; handler.removeCallbacks(deleteRunnable); true }
                 else -> false
             }
@@ -575,9 +579,10 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
-    private fun triggerFeedback() {
-        if (prefSoundEnabled && clickSoundId != 0 && prefSoundVol > 0f) {
-            soundPool.play(clickSoundId, prefSoundVol, prefSoundVol, 1, 0, 1f)
+    private fun triggerFeedback(type: Int = 0) {
+        val sid = when (type) { 1 -> if (spaceSoundId != 0) spaceSoundId else clickSoundId; 2 -> if (deleteSoundId != 0) deleteSoundId else clickSoundId; else -> clickSoundId }
+        if (prefSoundEnabled && sid != 0 && prefSoundVol > 0f) {
+            soundPool.play(sid, prefSoundVol, prefSoundVol, 1, 0, 1f)
         }
         if (prefVibrateEnabled) {
             val now = android.os.SystemClock.uptimeMillis()
