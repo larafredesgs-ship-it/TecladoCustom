@@ -39,8 +39,8 @@ class CustomKeyboardService : InputMethodService() {
     private lateinit var rootContainer: LinearLayout
     private lateinit var overlayLayer: FrameLayout
 
-    private val letterKeys = mutableListOf<Pair<Button, Char>>()
-    private var shiftBtn: Button? = null
+    private val letterKeys = mutableListOf<Pair<TextView, Char>>()
+    private var shiftKeyView: TextView? = null
 
     private var prefSoundEnabled = true
     private var prefSoundVol = 0.85f
@@ -68,8 +68,8 @@ class CustomKeyboardService : InputMethodService() {
         's' to listOf("ß", "ś", "š"),
         'd' to listOf("ð"),
         'c' to listOf("ç", "ć", "č"),
-        'n' to listOf("ñ", "ń"),
-        'ñ' to listOf("n", "ń")
+        'n' to listOf("ń"),
+        'ñ' to listOf("n")
     )
 
     private val boldMap = mapOf(
@@ -190,12 +190,12 @@ class CustomKeyboardService : InputMethodService() {
     private fun updateShiftFast() {
         val p = activePalette ?: return
         for (i in 0 until letterKeys.size) {
-            val (btn, baseCh) = letterKeys[i]
+            val (tv, baseCh) = letterKeys[i]
             val ch = if (isShift) baseCh.uppercaseChar() else baseCh
-            btn.text = transformChar(ch)
+            tv.text = transformChar(ch)
         }
-        shiftBtn?.text = if (isShift) "⬆" else "⇧"
-        shiftBtn?.setTextColor(Color.parseColor(if (isShift) p.accent else p.textPrimary))
+        shiftKeyView?.text = if (isShift) "⬆" else "⇧"
+        shiftKeyView?.setTextColor(Color.parseColor(if (isShift) p.accent else p.textPrimary))
     }
 
     private fun renderKeyboard() {
@@ -222,12 +222,13 @@ class CustomKeyboardService : InputMethodService() {
             2 -> renderSymbols(palette, kHeight, keyAlpha)
         }
 
+        // Fila 4: [123] [🌐] [Aa] [espacio] [intro]
         val bottomRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(2), 0, 0) }
-        bottomRow.addView(createIosKey(if (currentLayer == 0) "123" else "ABC", 1.35f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 15f, kHeight, keyAlpha) {
+        bottomRow.addView(createIosKey(if (currentLayer == 0) "123" else "ABC", 1.3f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 15f, kHeight, keyAlpha) {
             playSound(1); currentLayer = if (currentLayer == 0) 1 else 0; renderKeyboard()
         })
 
-        val globe = createIosKey("🌐", 1.15f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 16f, kHeight, keyAlpha) {
+        val globe = createIosKey("🌐", 1.1f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 16f, kHeight, keyAlpha) {
             playSound(1)
             try { (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker() } catch (_: Exception) {}
         }
@@ -239,19 +240,19 @@ class CustomKeyboardService : InputMethodService() {
         bottomRow.addView(globe)
 
         val fontLabels = listOf("Aa", "𝐀𝐚", "𝒜𝒶", "𝙰𝚊")
-        bottomRow.addView(createIosKey(fontLabels[currentFontMode], 1.15f, if (currentFontMode == 0) palette.bgAction else palette.accent, palette.bgKeyShadow, palette.bgActionPressed, if (currentFontMode == 0) palette.textPrimary else palette.accentText, 15f, kHeight, keyAlpha) {
+        bottomRow.addView(createIosKey(fontLabels[currentFontMode], 1.1f, if (currentFontMode == 0) palette.bgAction else palette.accent, palette.bgKeyShadow, palette.bgActionPressed, if (currentFontMode == 0) palette.textPrimary else palette.accentText, 15f, kHeight, keyAlpha) {
             playSound(1)
             currentFontMode = (currentFontMode + 1) % 4
             renderKeyboard()
         })
 
-        bottomRow.addView(createIosKey("espacio", 4.3f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 15f, kHeight, keyAlpha) {
+        bottomRow.addView(createIosKey("espacio", 4.5f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 15f, kHeight, keyAlpha) {
             playSound(1)
             overlayLayer.removeAllViews()
             currentInputConnection?.commitText(" ", 1)
         })
 
-        bottomRow.addView(createIosKey("intro", 1.85f, palette.accent, palette.bgKeyShadow, palette.accent, palette.accentText, 15f, kHeight, 100) {
+        bottomRow.addView(createIosKey("intro", 2.0f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 15f, kHeight, keyAlpha) {
             playSound(1)
             overlayLayer.removeAllViews()
             sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
@@ -260,34 +261,35 @@ class CustomKeyboardService : InputMethodService() {
     }
 
     private fun renderLetters(palette: ThemePalette, kHeight: Int, isDark: Boolean, alphaPct: Int) {
-        // Fila 1: 10 teclas (qwertyuiop) y Fila 2: 10 teclas completas en español (asdfghjklñ)
+        // Fila 1 (10 teclas): Q W E R T Y U I O P
+        // Fila 2 (10 teclas): A S D F G H J K L Ñ
         for (row in listOf("qwertyuiop", "asdfghjklñ")) {
             val rowLayout = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             for (ch in row) {
-                addLetterButton(rowLayout, ch, palette, kHeight, isDark, alphaPct)
+                addLetterKey(rowLayout, ch, palette, kHeight, isDark, alphaPct)
             }
             rootContainer.addView(rowLayout)
         }
 
-        // Fila 3: Shift + zxcvbnm + Backspace
+        // Fila 3 (9 elementos con proporciones exactas de iPhone): [⇧ 1.4] + [Z X C V B N M 1.0 c/u] + [⌫ 1.4]
         val row3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val sBtn = createIosKey(if (isShift) "⬆" else "⇧", 1.35f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, if (isShift) palette.accent else palette.textPrimary, 18f, kHeight, alphaPct) {
+        val sBtn = createIosKey(if (isShift) "⬆" else "⇧", 1.4f, if (isShift) palette.bgKey else palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, if (isShift) palette.accent else palette.textPrimary, 18f, kHeight, alphaPct) {
             playSound(1); isShift = !isShift; updateShiftFast()
         }
-        shiftBtn = sBtn
+        shiftKeyView = sBtn
         row3.addView(sBtn)
 
         for (ch in "zxcvbnm") {
-            addLetterButton(row3, ch, palette, kHeight, isDark, alphaPct)
+            addLetterKey(row3, ch, palette, kHeight, isDark, alphaPct)
         }
         row3.addView(createBackspaceKey(palette, kHeight, alphaPct))
         rootContainer.addView(row3)
     }
 
-    private fun addLetterButton(parent: LinearLayout, baseCh: Char, palette: ThemePalette, kHeight: Int, isDark: Boolean, alphaPct: Int) {
+    private fun addLetterKey(parent: LinearLayout, baseCh: Char, palette: ThemePalette, kHeight: Int, isDark: Boolean, alphaPct: Int) {
         val displayCh = if (isShift) baseCh.uppercaseChar() else baseCh
-        val btn = createIosKey(transformChar(displayCh), 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 22f, kHeight, alphaPct) {}
-        letterKeys.add(Pair(btn, baseCh))
+        val tvKey = createIosKey(transformChar(displayCh), 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 21f, kHeight, alphaPct) {}
+        letterKeys.add(Pair(tvKey, baseCh))
 
         val handler = Handler(Looper.getMainLooper())
         var popupActive = false
@@ -304,11 +306,11 @@ class CustomKeyboardService : InputMethodService() {
                 styledOptions = rawAlts.map { s ->
                     if (s.length == 1 && s[0].isLetter()) transformChar(if (isShift) s[0].uppercaseChar() else s[0]) else s
                 }
-                pillViews = showAlternativesOverlay(btn, styledOptions, palette, isDark)
+                pillViews = showAlternativesOverlay(tvKey, styledOptions, palette, isDark)
             }
         }
 
-        btn.setOnTouchListener { v, event ->
+        tvKey.setOnTouchListener { v, event ->
             val currentCh = if (isShift) baseCh.uppercaseChar() else baseCh
             val styledCh = transformChar(currentCh)
             when (event.actionMasked) {
@@ -319,7 +321,7 @@ class CustomKeyboardService : InputMethodService() {
                     v.isPressed = true
                     playSound(0)
                     if (longPressMap.containsKey(baseCh)) {
-                        handler.postDelayed(longPressTask, 260)
+                        handler.postDelayed(longPressTask, 250)
                     }
                     true
                 }
@@ -367,7 +369,7 @@ class CustomKeyboardService : InputMethodService() {
                 else -> false
             }
         }
-        parent.addView(btn)
+        parent.addView(tvKey)
     }
 
     private fun showAlternativesOverlay(anchor: View, options: List<String>, palette: ThemePalette, isDark: Boolean): List<TextView> {
@@ -423,7 +425,7 @@ class CustomKeyboardService : InputMethodService() {
             rootContainer.addView(rowLayout)
         }
         val row3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        row3.addView(createIosKey("#+=", 1.35f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 14f, kHeight, alphaPct) {
+        row3.addView(createIosKey("#+=", 1.4f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 14f, kHeight, alphaPct) {
             playSound(1); currentLayer = 2; renderKeyboard()
         })
         for (sym in listOf(".",",","?","!","'","¿","¡")) {
@@ -446,7 +448,7 @@ class CustomKeyboardService : InputMethodService() {
             rootContainer.addView(rowLayout)
         }
         val row3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        row3.addView(createIosKey("123", 1.35f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 14f, kHeight, alphaPct) {
+        row3.addView(createIosKey("123", 1.4f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 14f, kHeight, alphaPct) {
             playSound(1); currentLayer = 1; renderKeyboard()
         })
         for (sym in listOf(".",",","?","!","'","°","√")) {
@@ -458,20 +460,20 @@ class CustomKeyboardService : InputMethodService() {
         rootContainer.addView(row3)
     }
 
-    private fun createBackspaceKey(palette: ThemePalette, kHeight: Int, alphaPct: Int): Button {
-        val btn = createIosKey("⌫", 1.35f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 18f, kHeight, alphaPct) {}
+    private fun createBackspaceKey(palette: ThemePalette, kHeight: Int, alphaPct: Int): TextView {
+        val tv = createIosKey("⌫", 1.4f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 18f, kHeight, alphaPct) {}
         val handler = Handler(Looper.getMainLooper())
         val deleteLoop = object : Runnable {
             override fun run() { performDelete(); handler.postDelayed(this, 55) }
         }
-        btn.setOnTouchListener { v, event ->
+        tv.setOnTouchListener { v, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> { overlayLayer.removeAllViews(); v.isPressed = true; playSound(2); performDelete(); handler.postDelayed(deleteLoop, 320); true }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { v.isPressed = false; handler.removeCallbacks(deleteLoop); true }
                 else -> false
             }
         }
-        return btn
+        return tv
     }
 
     private fun performDelete() {
@@ -492,7 +494,7 @@ class CustomKeyboardService : InputMethodService() {
     private fun createIosKey(
         label: CharSequence, weight: Float, bgHex: String, shadowHex: String, pressedHex: String, textColorHex: String,
         textSizeSp: Float, heightDp: Int, alphaPct: Int, onClick: () -> Unit
-    ): Button {
+    ): TextView {
         val shadow = GradientDrawable().apply { setColor(applyAlpha(shadowHex, alphaPct)); cornerRadius = cachedRadiusPx }
         val topNorm = GradientDrawable().apply { setColor(applyAlpha(bgHex, alphaPct)); cornerRadius = cachedRadiusPx }
         val normLayer = LayerDrawable(arrayOf(shadow, topNorm)).apply { setLayerInset(1, 0, 0, 0, dp(1)) }
@@ -502,16 +504,16 @@ class CustomKeyboardService : InputMethodService() {
             addState(intArrayOf(android.R.attr.state_pressed), pressLayer)
             addState(intArrayOf(), normLayer)
         }
-        return Button(this).apply {
+        return TextView(this).apply {
             text = label
-            isAllCaps = false
             textSize = textSizeSp
             typeface = Typeface.SANS_SERIF
             setTextColor(Color.parseColor(textColorHex))
             background = states
             gravity = Gravity.CENTER
+            includeFontPadding = false
             setPadding(0, 0, 0, 0)
-            minimumWidth = 0; minWidth = 0; minimumHeight = dp(heightDp); minHeight = dp(heightDp)
+            isClickable = true
             layoutParams = LinearLayout.LayoutParams(0, dp(heightDp), weight).apply { setMargins(dp(2), dp(4), dp(2), dp(4)) }
             setOnClickListener { onClick() }
         }
