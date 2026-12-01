@@ -37,25 +37,27 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
     private var currentFontMode = 0
     private var currentLayer = 0
     private var isShift = false
+
+    private lateinit var frameWrapper: FrameLayout
     private lateinit var rootContainer: LinearLayout
-    private var keyPopup: PopupWindow? = null
-    private var altCharsPopup: PopupWindow? = null
+    private lateinit var overlayLayer: FrameLayout
     private var fontMenuPopup: PopupWindow? = null
-    private var popupText: TextView? = null
+
     private var spellSession: SpellCheckerSession? = null
     private val currentWord = StringBuilder()
     private var topAutoSuggestion: String? = null
 
-    // Caché en memoria para cero latencia al escribir
     private var prefSoundEnabled = true
     private var prefSoundVol = 0.85f
     private var prefVibrateEnabled = true
-    private var prefVibrateMs = 18L
+    private var prefVibrateMs = 15L
     private var prefAutoCorrect = true
+    private var lastVibrateTime = 0L
     private var cachedVibrator: Vibrator? = null
     private val letterButtons = mutableListOf<Pair<Button, Char>>()
     private var shiftButtonRef: Button? = null
     private var activePaletteCache: ThemePalette? = null
+    private var cachedRadiusPx = 15f
 
     data class ThemePalette(
         val bgRoot: String, val bgKey: String, val bgKeyShadow: String, val bgKeyPressed: String,
@@ -107,7 +109,7 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
             .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build()
-        soundPool = SoundPool.Builder().setMaxStreams(8).setAudioAttributes(attrs).build()
+        soundPool = SoundPool.Builder().setMaxStreams(10).setAudioAttributes(attrs).build()
         cachedVibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
         } else {
@@ -117,8 +119,6 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         reloadSoundIfNeeded()
         val tsm = getSystemService(Context.TEXT_SERVICES_MANAGER_SERVICE) as? TextServicesManager
         spellSession = tsm?.newSpellCheckerSession(null, Locale.getDefault(), this, true)
-        popupText = TextView(this).apply { textSize = 26f; gravity = Gravity.CENTER; setPadding(dp(15), dp(8), dp(15), dp(10)) }
-        keyPopup = PopupWindow(popupText, LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { isTouchable = false }
     }
 
     private fun refreshPrefsCache() {
@@ -126,8 +126,10 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         prefSoundEnabled = prefs.getBoolean("sound_enabled", true)
         prefSoundVol = prefs.getInt("sound_volume", 85) / 100f
         prefVibrateEnabled = prefs.getBoolean("vibrate_enabled", true)
-        prefVibrateMs = prefs.getInt("vibrate_strength", 18).coerceAtLeast(5).toLong()
+        prefVibrateMs = prefs.getInt("vibrate_strength", 15).coerceAtLeast(5).toLong()
         prefAutoCorrect = prefs.getBoolean("auto_correct_space", true)
+        val dpVal = when (prefs.getInt("key_shape", 0)) { 1 -> 1; 2 -> 16; 3 -> 50; else -> 5 }
+        cachedRadiusPx = dp(dpVal).toFloat()
     }
 
     private fun reloadSoundIfNeeded() {
@@ -148,13 +150,26 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         currentWord.clear(); topAutoSuggestion = null
         refreshPrefsCache()
         reloadSoundIfNeeded()
-        if (::rootContainer.isInitialized) renderKeyboard()
+        if (::rootContainer.isInitialized) {
+            overlayLayer.removeAllViews()
+            renderKeyboard()
+        }
     }
 
     override fun onCreateInputView(): View {
-        rootContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(3), dp(8), dp(3), dp(10)) }
+        frameWrapper = FrameLayout(this)
+        rootContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(3), dp(8), dp(3), dp(10))
+        }
+        overlayLayer = FrameLayout(this).apply {
+            isClickable = false
+            isFocusable = false
+        }
+        frameWrapper.addView(rootContainer, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
+        frameWrapper.addView(overlayLayer, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         renderKeyboard()
-        return rootContainer
+        return frameWrapper
     }
     private fun getActivePalette(): Triple<ThemePalette, Boolean, Int> {
         val prefs = getSharedPreferences("keyboard_prefs", Context.MODE_PRIVATE)
@@ -185,13 +200,10 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         0 -> 40; 2 -> 52; else -> 45
     }
 
-    private fun getKeyCornerRadiusPx(): Float = dp(when (getSharedPreferences("keyboard_prefs", Context.MODE_PRIVATE).getInt("key_shape", 0)) {
-        1 -> 1; 2 -> 16; 3 -> 50; else -> 5
-    }).toFloat()
-
     private fun updateShiftLabelsOnly() {
         val palette = activePaletteCache ?: return
-        letterButtons.forEach { (btn, baseCh) ->
+        for (i in 0 until letterButtons.size) {
+            val (btn, baseCh) = letterButtons[i]
             val ch = if (isShift) baseCh.uppercaseChar() else baseCh
             btn.text = transformChar(ch)
         }
@@ -201,6 +213,7 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
 
     private fun renderKeyboard() {
         rootContainer.removeAllViews()
+        overlayLayer.removeAllViews()
         letterButtons.clear()
         val prefs = getSharedPreferences("keyboard_prefs", Context.MODE_PRIVATE)
         val (palette, isDark, keyAlpha) = getActivePalette()
@@ -292,11 +305,10 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
                 selectedAltIndex = 0
                 activeAltsRaw = alternatives
                 activeAltsStyled = alternatives.map { transformChar(it[0]) }
-                keyPopup?.dismiss()
-                altItemViews = showAltCharsPopup(btn, activeAltsStyled, activeAltsRaw, palette, dark) { chosenStyled, chosenRaw ->
+                altItemViews = showInternalAltBar(btn, activeAltsStyled, activeAltsRaw, palette, dark) { chosenStyled, chosenRaw ->
                     currentInputConnection?.commitText(chosenStyled, 1)
                     if (chosenRaw.length == 1) { currentWord.append(chosenRaw[0]); requestSpellSuggestions() }
-                    altCharsPopup?.dismiss()
+                    overlayLayer.removeAllViews()
                     if (isShift) { isShift = false; updateShiftLabelsOnly() }
                 }
             }
@@ -305,13 +317,14 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         btn.setOnTouchListener { v, event ->
             val currentChar = if (isShift) baseCh.uppercaseChar() else baseCh
             val styledChar = transformChar(currentChar)
-            when (event.action) {
+            when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    overlayLayer.removeAllViews()
                     altMenuOpened = false
                     startRawX = event.rawX
+                    v.isPressed = true
                     triggerFeedback()
-                    showKeyPopup(v, styledChar, dark)
-                    if (altCharsMap.containsKey(currentChar)) handler.postDelayed(lpRunnable, 280)
+                    if (altCharsMap.containsKey(currentChar)) handler.postDelayed(lpRunnable, 270)
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -321,8 +334,9 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
                         val newIdx = (deltaX / stepPx).toInt().coerceIn(0, altItemViews.size - 1)
                         if (newIdx != selectedAltIndex) {
                             selectedAltIndex = newIdx
-                            altItemViews.forEachIndexed { idx, tv ->
-                                val sel = (idx == selectedAltIndex)
+                            for (i in altItemViews.indices) {
+                                val tv = altItemViews[i]
+                                val sel = (i == selectedAltIndex)
                                 tv.setTextColor(Color.parseColor(if (sel) palette.accentText else palette.textPrimary))
                                 tv.background = GradientDrawable().apply {
                                     setColor(Color.parseColor(if (sel) palette.accent else "transparent"))
@@ -333,20 +347,19 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
                     }
                     true
                 }
-                MotionEvent.ACTION_UP -> {
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.isPressed = false
                     handler.removeCallbacks(lpRunnable)
-                    keyPopup?.dismiss()
                     if (altMenuOpened) {
-                        // Si deslizó el dedo, inserta la seleccionada al soltar; si no deslizó, deja el popup abierto para tocar
-                        if (kotlin.math.abs(event.rawX - startRawX) > dp(12) && activeAltsStyled.isNotEmpty()) {
+                        if (kotlin.math.abs(event.rawX - startRawX) > dp(10) && activeAltsStyled.isNotEmpty()) {
                             val chosenStyled = activeAltsStyled[selectedAltIndex]
                             val chosenRaw = activeAltsRaw[selectedAltIndex]
                             currentInputConnection?.commitText(chosenStyled, 1)
                             if (chosenRaw.length == 1) { currentWord.append(chosenRaw[0]); requestSpellSuggestions() }
-                            altCharsPopup?.dismiss()
+                            overlayLayer.removeAllViews()
                             if (isShift) { isShift = false; updateShiftLabelsOnly() }
                         }
-                    } else {
+                    } else if (event.actionMasked == MotionEvent.ACTION_UP) {
                         currentInputConnection?.commitText(styledChar, 1)
                         currentWord.append(currentChar)
                         requestSpellSuggestions()
@@ -354,33 +367,30 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
                     }
                     true
                 }
-                MotionEvent.ACTION_CANCEL -> {
-                    handler.removeCallbacks(lpRunnable)
-                    keyPopup?.dismiss()
-                    true
-                }
                 else -> false
             }
         }
     }
 
-    private fun showAltCharsPopup(
+    private fun showInternalAltBar(
         anchor: View, styledAlts: List<String>, rawAlts: List<String>,
         palette: ThemePalette, dark: Boolean, onChoose: (String, String) -> Unit
     ): List<TextView> {
-        altCharsPopup?.dismiss()
+        overlayLayer.removeAllViews()
         val views = mutableListOf<TextView>()
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; setPadding(dp(6), dp(6), dp(6), dp(6))
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            elevation = dp(8).toFloat()
             background = GradientDrawable().apply {
-                setColor(Color.parseColor(if (dark) "#3A3A3C" else "#FFFFFF"))
-                cornerRadius = dp(10).toFloat()
-                setStroke(dp(1), Color.parseColor(if (dark) "#636366" else "#C7C7CC"))
+                setColor(Color.parseColor(if (dark) "#2C2C2E" else "#FFFFFF"))
+                cornerRadius = dp(12).toFloat()
+                setStroke(dp(1), Color.parseColor(palette.accent))
             }
         }
         styledAlts.forEachIndexed { idx, label ->
             val tv = TextView(this).apply {
-                text = label; textSize = 20f; gravity = Gravity.CENTER; setPadding(dp(12), dp(7), dp(12), dp(7))
+                text = label; textSize = 21f; gravity = Gravity.CENTER; setPadding(dp(13), dp(6), dp(13), dp(6))
                 setTextColor(Color.parseColor(if (idx == 0) palette.accentText else palette.textPrimary))
                 background = GradientDrawable().apply { setColor(Color.parseColor(if (idx == 0) palette.accent else "transparent")); cornerRadius = dp(7).toFloat() }
                 setOnClickListener {
@@ -389,31 +399,26 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
                 }
             }
             views.add(tv)
-            row.addView(tv)
+            bar.addView(tv)
         }
-        row.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
-        val screenW = resources.displayMetrics.widthPixels
-        val loc = IntArray(2)
-        anchor.getLocationOnScreen(loc)
-        val targetX = (loc[0] + (anchor.width - row.measuredWidth) / 2).coerceIn(dp(6), (screenW - row.measuredWidth - dp(6)).coerceAtLeast(dp(6)))
-        val targetY = (loc[1] - row.measuredHeight - dp(8)).coerceAtLeast(dp(10))
+        bar.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+        val parentW = rootContainer.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+        val anchorLoc = IntArray(2)
+        val rootLoc = IntArray(2)
+        anchor.getLocationInWindow(anchorLoc)
+        rootContainer.getLocationInWindow(rootLoc)
 
-        altCharsPopup = PopupWindow(row, LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT, true).apply {
-            elevation = dp(12).toFloat()
-            showAtLocation(rootContainer, Gravity.NO_GRAVITY, targetX, targetY)
+        val relX = anchorLoc[0] - rootLoc[0]
+        val relY = anchorLoc[1] - rootLoc[1]
+        val leftMargin = (relX + (anchor.width - bar.measuredWidth) / 2).coerceIn(dp(6), (parentW - bar.measuredWidth - dp(6)).coerceAtLeast(dp(6)))
+        val topMargin = (relY - bar.measuredHeight - dp(4)).coerceAtLeast(dp(2))
+
+        val lp = FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT).apply {
+            this.leftMargin = leftMargin
+            this.topMargin = topMargin
         }
+        overlayLayer.addView(bar, lp)
         return views
-    }
-
-    private fun showKeyPopup(anchor: View, label: String, dark: Boolean) {
-        try {
-            popupText?.background = GradientDrawable().apply { setColor(Color.parseColor(if (dark) "#48484A" else "#FFFFFF")); cornerRadius = dp(8).toFloat(); setStroke(dp(1), Color.parseColor(if (dark) "#636366" else "#C7C7CC")) }
-            popupText?.setTextColor(Color.parseColor(if (dark) "#FFFFFF" else "#000000")); popupText?.text = label
-            popupText?.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
-            val ox = (anchor.width - (popupText?.measuredWidth ?: dp(46))) / 2
-            val oy = -anchor.height - (popupText?.measuredHeight ?: dp(56)) - dp(4)
-            if (keyPopup?.isShowing == true) keyPopup?.update(anchor, ox, oy, -1, -1) else keyPopup?.showAsDropDown(anchor, ox, oy)
-        } catch (_: Exception) {}
     }
 
     private fun showModernFontMenu(anchor: View, palette: ThemePalette) {
@@ -480,18 +485,17 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         val alts = altSymMap[sym]
         val lpRunnable = Runnable {
             if (!alts.isNullOrEmpty()) {
-                altOpened = true; keyPopup?.dismiss()
-                showAltCharsPopup(btn, alts, alts, palette, dark) { chosen, _ ->
+                altOpened = true
+                showInternalAltBar(btn, alts, alts, palette, dark) { chosen, _ ->
                     commitWordBoundary(chosen, false)
-                    altCharsPopup?.dismiss()
+                    overlayLayer.removeAllViews()
                 }
             }
         }
         btn.setOnTouchListener { v, event ->
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> { altOpened = false; triggerFeedback(); showKeyPopup(v, sym, dark); if (!alts.isNullOrEmpty()) handler.postDelayed(lpRunnable, 280); true }
-                MotionEvent.ACTION_UP -> { handler.removeCallbacks(lpRunnable); keyPopup?.dismiss(); if (!altOpened) commitWordBoundary(sym, false); true }
-                MotionEvent.ACTION_CANCEL -> { handler.removeCallbacks(lpRunnable); keyPopup?.dismiss(); true }
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { overlayLayer.removeAllViews(); altOpened = false; v.isPressed = true; triggerFeedback(); if (!alts.isNullOrEmpty()) handler.postDelayed(lpRunnable, 270); true }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { v.isPressed = false; handler.removeCallbacks(lpRunnable); if (!altOpened && event.actionMasked == MotionEvent.ACTION_UP) commitWordBoundary(sym, false); true }
                 else -> false
             }
         }
@@ -513,6 +517,7 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
     override fun onGetSuggestions(results: Array<out SuggestionsInfo>?) {}
 
     private fun commitWordBoundary(symbol: String, isSpace: Boolean) {
+        overlayLayer.removeAllViews()
         if (isSpace && prefAutoCorrect && currentFontMode == 0 && currentWord.length >= 2 && !topAutoSuggestion.isNullOrBlank()) {
             currentInputConnection?.deleteSurroundingText(currentWord.length, 0); currentInputConnection?.commitText("$topAutoSuggestion ", 1)
         } else currentInputConnection?.commitText(symbol, 1)
@@ -522,11 +527,11 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
     private fun createBackspaceButton(palette: ThemePalette, kHeight: Int, alphaPct: Int): Button {
         val btn = createIosButton("⌫", 1.35f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 18f, kHeight, alphaPct) {}
         val handler = Handler(Looper.getMainLooper())
-        val deleteRunnable = object : Runnable { override fun run() { performDelete(); handler.postDelayed(this, 60) } }
-        btn.setOnTouchListener { _, event ->
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> { triggerFeedback(); performDelete(); handler.postDelayed(deleteRunnable, 350); true }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { handler.removeCallbacks(deleteRunnable); true }
+        val deleteRunnable = object : Runnable { override fun run() { performDelete(); handler.postDelayed(this, 55) } }
+        btn.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { overlayLayer.removeAllViews(); v.isPressed = true; triggerFeedback(); performDelete(); handler.postDelayed(deleteRunnable, 320); true }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { v.isPressed = false; handler.removeCallbacks(deleteRunnable); true }
                 else -> false
             }
         }
@@ -540,15 +545,9 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         if (!before.isNullOrEmpty()) {
             var idx = before.length - 1
             var count = 0
-            if (Character.getType(before[idx]) == Character.NON_SPACING_MARK.toInt() && idx > 0) {
-                count++
-                idx--
-            }
-            if (idx >= 1 && Character.isLowSurrogate(before[idx]) && Character.isHighSurrogate(before[idx - 1])) {
-                count += 2
-            } else {
-                count += 1
-            }
+            if (Character.getType(before[idx]) == Character.NON_SPACING_MARK.toInt() && idx > 0) { count++; idx-- }
+            if (idx >= 1 && Character.isLowSurrogate(before[idx]) && Character.isHighSurrogate(before[idx - 1])) count += 2
+            else count += 1
             deleteLen = count
         }
         ic.deleteSurroundingText(deleteLen, 0)
@@ -559,11 +558,10 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         label: String, weight: Float, bgHex: String, shadowHex: String, pressedHex: String, textColorHex: String,
         textSizeSp: Float = 18f, heightDp: Int = 45, alphaPct: Int = 100, onClick: () -> Unit
     ): Button {
-        val radius = getKeyCornerRadiusPx()
-        val shadowLayer = GradientDrawable().apply { setColor(applyAlphaToHex(shadowHex, alphaPct)); cornerRadius = radius }
-        val topNormal = GradientDrawable().apply { setColor(applyAlphaToHex(bgHex, alphaPct)); cornerRadius = radius }
+        val shadowLayer = GradientDrawable().apply { setColor(applyAlphaToHex(shadowHex, alphaPct)); cornerRadius = cachedRadiusPx }
+        val topNormal = GradientDrawable().apply { setColor(applyAlphaToHex(bgHex, alphaPct)); cornerRadius = cachedRadiusPx }
         val normalLayered = LayerDrawable(arrayOf(shadowLayer, topNormal)).apply { setLayerInset(1, 0, 0, 0, dp(1)) }
-        val topPressed = GradientDrawable().apply { setColor(applyAlphaToHex(pressedHex, alphaPct)); cornerRadius = radius }
+        val topPressed = GradientDrawable().apply { setColor(applyAlphaToHex(pressedHex, alphaPct)); cornerRadius = cachedRadiusPx }
         val pressedLayered = LayerDrawable(arrayOf(shadowLayer, topPressed)).apply { setLayerInset(1, 0, dp(1), 0, 0) }
         val states = StateListDrawable().apply { addState(intArrayOf(android.R.attr.state_pressed), pressedLayered); addState(intArrayOf(), normalLayered) }
         return Button(this).apply {
@@ -582,13 +580,17 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
             soundPool.play(clickSoundId, prefSoundVol, prefSoundVol, 1, 0, 1f)
         }
         if (prefVibrateEnabled) {
-            try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    cachedVibrator?.vibrate(VibrationEffect.createOneShot(prefVibrateMs, VibrationEffect.DEFAULT_AMPLITUDE))
-                } else {
-                    @Suppress("DEPRECATION") cachedVibrator?.vibrate(prefVibrateMs)
-                }
-            } catch (_: Exception) {}
+            val now = android.os.SystemClock.uptimeMillis()
+            if (now - lastVibrateTime > 25L) {
+                lastVibrateTime = now
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        cachedVibrator?.vibrate(VibrationEffect.createOneShot(prefVibrateMs, VibrationEffect.DEFAULT_AMPLITUDE))
+                    } else {
+                        @Suppress("DEPRECATION") cachedVibrator?.vibrate(prefVibrateMs)
+                    }
+                } catch (_: Exception) {}
+            }
         }
     }
 
@@ -600,6 +602,6 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
     }
 
     override fun onDestroy() {
-        keyPopup?.dismiss(); altCharsPopup?.dismiss(); fontMenuPopup?.dismiss(); spellSession?.close(); soundPool.release(); super.onDestroy()
+        fontMenuPopup?.dismiss(); spellSession?.close(); soundPool.release(); super.onDestroy()
     }
 }
