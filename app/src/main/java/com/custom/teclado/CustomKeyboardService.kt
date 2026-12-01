@@ -35,7 +35,7 @@ class CustomKeyboardService : InputMethodService() {
     private lateinit var frameWrapper: FrameLayout; private lateinit var touchRoot: MultiTouchRootLayout; private lateinit var overlayLayer: FrameLayout
     private val letterKeys = mutableListOf<Pair<TextView, Char>>()
     private var shiftKeyView: TextView? = null
-    private var prefSoundEnabled = true; private var prefSoundVol = 0.85f; private var cachedRadiusPx = 15f; private var cachedKeyHeightDp = 46; private var cachedThemeMode = 0; private var cachedKeyAlpha = 85; private val mainHandler = Handler(Looper.getMainLooper())
+    private var prefSoundEnabled = true; private var prefSoundVol = 0.85f; private var cachedRadiusPx = 15f; private var cachedKeyHeightDp = 46; private var cachedThemeMode = 0; private var cachedKeyAlpha = 85; private var cachedNeonBorder = false; private var cachedCustomBg = "#121212"; private var cachedCustomKey = "#262626"; private var cachedCustomAccent = "#00E5FF"; private val mainHandler = Handler(Looper.getMainLooper())
     private var activePalette: ThemePalette? = null
     private val clipboardHistory = mutableListOf<String>(); private val pinnedClips = mutableSetOf<String>()
     private var clipListener: ClipboardManager.OnPrimaryClipChangedListener? = null
@@ -124,6 +124,10 @@ class CustomKeyboardService : InputMethodService() {
         cachedKeyHeightDp = when (prefs.getInt("key_height", 1)) { 0 -> 41; 2 -> 53; else -> 46 }
         cachedThemeMode = prefs.getInt("theme_mode", 0)
         cachedKeyAlpha = prefs.getInt("key_alpha", 85)
+        cachedNeonBorder = prefs.getBoolean("neon_border", false)
+        cachedCustomBg = prefs.getString("custom_bg_hex", "#121212") ?: "#121212"
+        cachedCustomKey = prefs.getString("custom_key_hex", "#262626") ?: "#262626"
+        cachedCustomAccent = prefs.getString("custom_accent_hex", "#00E5FF") ?: "#00E5FF"
     }
     private fun reloadSounds() {
         val customAudio = File(filesDir, "custom_click.audio")
@@ -145,7 +149,7 @@ class CustomKeyboardService : InputMethodService() {
     }
     override fun onWindowShown() {
         super.onWindowShown()
-        activePalette?.let { p -> syncSystemNavigationBar(Color.parseColor(p.bgRoot), p.bgRoot != "#D1D5DB" && p.bgRoot != "#F9D5E5") }
+        activePalette?.let { p -> syncSystemNavigationBar(Color.parseColor(p.bgRoot), p.bgRoot != "#D1D5DB" && p.bgRoot != "#F9D5E5" && p.bgRoot != "#D8F3DC") }
     }
     private fun syncSystemNavigationBar(bgColor: Int, isDark: Boolean) {
         val win = window?.window ?: return
@@ -217,11 +221,19 @@ class CustomKeyboardService : InputMethodService() {
         val iosLight = ThemePalette("#D1D5DB", "#FFFFFF", "#898A8D", "#E5E5EA", "#ACB3BF", "#8E95A2", "#000000", "#007AFF", "#FFFFFF")
         val iosDark = ThemePalette("#1C1C1E", "#48484A", "#121214", "#636366", "#2C2C2E", "#3A3A3C", "#FFFFFF", "#0A84FF", "#FFFFFF")
         return when (mode) {
-            1 -> Triple(iosLight, false, 100); 2 -> Triple(iosDark, true, 100)
+            1 -> Triple(iosLight, false, 100)
+            2 -> Triple(iosDark, true, 100)
             3 -> Triple(ThemePalette("#0D2137", "#19385A", "#081422", "#275180", "#122B47", "#1E426B", "#E3F2FD", "#42A5F5", "#0D2137"), true, 100)
             4 -> Triple(ThemePalette("#F9D5E5", "#FFFFFF", "#D49EB5", "#FCE4EC", "#F48FB1", "#F06292", "#4A148C", "#D81B60", "#FFFFFF"), false, 100)
             5 -> Triple(ThemePalette("#1A1025", "#2D1E3E", "#0F0816", "#442E5C", "#221630", "#36234B", "#F3E5F5", "#BA68C8", "#1A1025"), true, 100)
             6 -> Triple(iosDark, true, alphaPct)
+            7 -> Triple(ThemePalette("#000000", "#141414", "#000000", "#262626", "#0D0D0D", "#1F1F1F", "#FFFFFF", "#00E5FF", "#000000"), true, 100)
+            8 -> Triple(ThemePalette("#0A1F18", "#14382C", "#05120E", "#1E5240", "#0F2B22", "#184234", "#E8F5E9", "#00E676", "#0A1F18"), true, 100)
+            9 -> Triple(ThemePalette("#24120B", "#3D1F14", "#140905", "#592E1E", "#2E170F", "#472417", "#FFF3E0", "#FF7043", "#24120B"), true, 100)
+            10 -> Triple(ThemePalette("#141416", "#232329", "#09090A", "#35353D", "#1B1B20", "#292930", "#F5F5F7", "#FF1744", "#FFFFFF"), true, 100)
+            11 -> Triple(ThemePalette("#D8F3DC", "#FFFFFF", "#95D5B2", "#E8F8EC", "#B7E4C7", "#95D5B2", "#1B4332", "#2D6A4F", "#FFFFFF"), false, 100)
+            12 -> Triple(ThemePalette("#12110E", "#24211B", "#080705", "#383329", "#1B1814", "#2B2720", "#FFF8E7", "#FFD54F", "#12110E"), true, 100)
+            13 -> Triple(ThemePalette(cachedCustomBg, cachedCustomKey, "#000000", cachedCustomKey, cachedCustomKey, cachedCustomAccent, "#FFFFFF", cachedCustomAccent, "#000000"), true, 100)
             else -> Triple(if (systemDark) iosDark else iosLight, systemDark, 100)
         }
     }
@@ -530,7 +542,7 @@ class CustomKeyboardService : InputMethodService() {
     }
     private fun buildBaseTextView(label: CharSequence, weight: Float, bgHex: String, shadowHex: String, pressedHex: String, textColorHex: String, textSizeSp: Float, heightDp: Int, alphaPct: Int): TextView {
         val shadow = GradientDrawable().apply { setColor(applyAlpha(shadowHex, alphaPct)); cornerRadius = cachedRadiusPx }
-        val topNorm = GradientDrawable().apply { setColor(applyAlpha(bgHex, alphaPct)); cornerRadius = cachedRadiusPx }
+        val topNorm = GradientDrawable().apply { setColor(applyAlpha(bgHex, alphaPct)); cornerRadius = cachedRadiusPx; if (cachedNeonBorder) activePalette?.let { setStroke(dp(1), Color.parseColor(it.accent)) } }
         val normLayer = LayerDrawable(arrayOf(shadow, topNorm)).apply { setLayerInset(1, 0, 0, 0, dp(1)) }
         val topPress = GradientDrawable().apply { setColor(applyAlpha(pressedHex, alphaPct)); cornerRadius = cachedRadiusPx }
         val pressLayer = LayerDrawable(arrayOf(shadow, topPress)).apply { setLayerInset(1, 0, dp(1), 0, 0) }
