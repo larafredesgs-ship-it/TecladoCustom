@@ -15,15 +15,10 @@ import android.media.AudioAttributes
 import android.media.SoundPool
 import android.os.Handler
 import android.os.Looper
-import android.text.SpannableString
-import android.text.Spanned
-import android.text.style.ForegroundColorSpan
-import android.text.style.RelativeSizeSpan
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
-import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.*
@@ -40,8 +35,11 @@ class CustomKeyboardService : InputMethodService() {
     private var currentLayer = 0
     private var isShift = false
 
+    private lateinit var frameWrapper: FrameLayout
     private lateinit var rootContainer: LinearLayout
-    private val letterKeys = mutableListOf<KeyHolder>()
+    private lateinit var overlayLayer: FrameLayout
+
+    private val letterKeys = mutableListOf<Pair<Button, Char>>()
     private var shiftBtn: Button? = null
 
     private var prefSoundEnabled = true
@@ -49,33 +47,29 @@ class CustomKeyboardService : InputMethodService() {
     private var cachedRadiusPx = 15f
     private var activePalette: ThemePalette? = null
 
-    data class KeyHolder(val btn: Button, val baseChar: Char, val subHint: String)
-
     data class ThemePalette(
         val bgRoot: String, val bgKey: String, val bgKeyShadow: String, val bgKeyPressed: String,
         val bgAction: String, val bgActionPressed: String,
-        val textPrimary: String, val textHint: String, val accent: String, val accentText: String
-    )
-
-    private val subHintsMap = mapOf(
-        'q' to "1", 'w' to "2", 'e' to "3", 'r' to "4", 't' to "5",
-        'y' to "6", 'u' to "7", 'i' to "8", 'o' to "9", 'p' to "0",
-        'a' to "-", 's' to "/", 'd' to ":", 'f' to ";", 'g' to "(",
-        'h' to ")", 'j' to "$", 'k' to "&", 'l' to "@",
-        'z' to ".", 'x' to ",", 'c' to "?", 'v' to "!", 'b' to "'",
-        'n' to "ñ", 'm' to "\""
+        val textPrimary: String, val accent: String, val accentText: String
     )
 
     private val longPressMap = mapOf(
-        'q' to listOf("1"), 'w' to listOf("2"), 'e' to listOf("3", "é", "è", "ë", "ê"),
-        'r' to listOf("4"), 't' to listOf("5"), 'y' to listOf("6"),
-        'u' to listOf("7", "ú", "ù", "ü", "û"), 'i' to listOf("8", "í", "ì", "ï", "î"),
-        'o' to listOf("9", "ó", "ò", "ö", "ô"), 'p' to listOf("0"),
-        'a' to listOf("-", "á", "à", "ä", "â"), 's' to listOf("/", "ß"),
-        'd' to listOf(":"), 'f' to listOf(";"), 'g' to listOf("("),
-        'h' to listOf(")"), 'j' to listOf("$", "€", "£"), 'k' to listOf("&"), 'l' to listOf("@"),
-        'z' to listOf("."), 'x' to listOf(","), 'c' to listOf("?", "¿", "ç"),
-        'v' to listOf("!", "¡"), 'b' to listOf("'"), 'n' to listOf("ñ", "Ñ"), 'm' to listOf("\"")
+        'q' to listOf("1"),
+        'w' to listOf("2"),
+        'e' to listOf("é", "è", "ë", "ê", "3"),
+        'r' to listOf("4"),
+        't' to listOf("5"),
+        'y' to listOf("6", "ý"),
+        'u' to listOf("ú", "ù", "ü", "û", "7"),
+        'i' to listOf("í", "ì", "ï", "î", "8"),
+        'o' to listOf("ó", "ò", "ö", "ô", "õ", "ø", "9"),
+        'p' to listOf("0"),
+        'a' to listOf("á", "à", "ä", "â", "ã", "å", "æ"),
+        's' to listOf("ß", "ś", "š"),
+        'd' to listOf("ð"),
+        'c' to listOf("ç", "ć", "č"),
+        'n' to listOf("ñ", "ń"),
+        'ñ' to listOf("n", "ń")
     )
 
     private val boldMap = mapOf(
@@ -143,16 +137,26 @@ class CustomKeyboardService : InputMethodService() {
         super.onStartInputView(info, restarting)
         refreshCache()
         reloadSounds()
-        if (::rootContainer.isInitialized) renderKeyboard()
+        if (::rootContainer.isInitialized) {
+            overlayLayer.removeAllViews()
+            renderKeyboard()
+        }
     }
 
     override fun onCreateInputView(): View {
+        frameWrapper = FrameLayout(this)
         rootContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(3), dp(8), dp(3), dp(10))
         }
+        overlayLayer = FrameLayout(this).apply {
+            isClickable = false
+            isFocusable = false
+        }
+        frameWrapper.addView(rootContainer, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
+        frameWrapper.addView(overlayLayer, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         renderKeyboard()
-        return rootContainer
+        return frameWrapper
     }
 
     private fun getActivePalette(): Triple<ThemePalette, Boolean, Int> {
@@ -160,14 +164,14 @@ class CustomKeyboardService : InputMethodService() {
         val mode = prefs.getInt("theme_mode", 0)
         val alphaPct = prefs.getInt("key_alpha", 85)
         val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-        val iosLight = ThemePalette("#D1D5DB", "#FFFFFF", "#898A8D", "#E5E5EA", "#ACB3BF", "#8E95A2", "#000000", "#8E8E93", "#007AFF", "#FFFFFF")
-        val iosDark = ThemePalette("#1C1C1E", "#48484A", "#121214", "#636366", "#2C2C2E", "#3A3A3C", "#FFFFFF", "#98989D", "#0A84FF", "#FFFFFF")
+        val iosLight = ThemePalette("#D1D5DB", "#FFFFFF", "#898A8D", "#E5E5EA", "#ACB3BF", "#8E95A2", "#000000", "#007AFF", "#FFFFFF")
+        val iosDark = ThemePalette("#1C1C1E", "#48484A", "#121214", "#636366", "#2C2C2E", "#3A3A3C", "#FFFFFF", "#0A84FF", "#FFFFFF")
         return when (mode) {
             1 -> Triple(iosLight, false, 100)
             2 -> Triple(iosDark, true, 100)
-            3 -> Triple(ThemePalette("#0D2137", "#19385A", "#081422", "#275180", "#122B47", "#1E426B", "#E3F2FD", "#90CAF9", "#42A5F5", "#0D2137"), true, 100)
-            4 -> Triple(ThemePalette("#F9D5E5", "#FFFFFF", "#D49EB5", "#FCE4EC", "#F48FB1", "#F06292", "#4A148C", "#AD1457", "#D81B60", "#FFFFFF"), false, 100)
-            5 -> Triple(ThemePalette("#1A1025", "#2D1E3E", "#0F0816", "#442E5C", "#221630", "#36234B", "#F3E5F5", "#CE93D8", "#BA68C8", "#1A1025"), true, 100)
+            3 -> Triple(ThemePalette("#0D2137", "#19385A", "#081422", "#275180", "#122B47", "#1E426B", "#E3F2FD", "#42A5F5", "#0D2137"), true, 100)
+            4 -> Triple(ThemePalette("#F9D5E5", "#FFFFFF", "#D49EB5", "#FCE4EC", "#F48FB1", "#F06292", "#4A148C", "#D81B60", "#FFFFFF"), false, 100)
+            5 -> Triple(ThemePalette("#1A1025", "#2D1E3E", "#0F0816", "#442E5C", "#221630", "#36234B", "#F3E5F5", "#BA68C8", "#1A1025"), true, 100)
             6 -> Triple(iosDark, true, alphaPct)
             else -> Triple(if (systemDark) iosDark else iosLight, systemDark, 100)
         }
@@ -180,24 +184,15 @@ class CustomKeyboardService : InputMethodService() {
     }
 
     private fun getKeyHeightDp(): Int = when (getSharedPreferences("keyboard_prefs", Context.MODE_PRIVATE).getInt("key_height", 1)) {
-        0 -> 42; 2 -> 54; else -> 47
-    }
-
-    private fun buildDualLabel(mainText: String, hint: String, hintColorHex: String): CharSequence {
-        if (hint.isEmpty()) return mainText
-        val full = "$hint\n$mainText"
-        val span = SpannableString(full)
-        span.setSpan(RelativeSizeSpan(0.46f), 0, hint.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        span.setSpan(ForegroundColorSpan(Color.parseColor(hintColorHex)), 0, hint.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        return span
+        0 -> 41; 2 -> 53; else -> 46
     }
 
     private fun updateShiftFast() {
         val p = activePalette ?: return
         for (i in 0 until letterKeys.size) {
-            val item = letterKeys[i]
-            val ch = if (isShift) item.baseChar.uppercaseChar() else item.baseChar
-            item.btn.text = buildDualLabel(transformChar(ch), item.subHint, p.textHint)
+            val (btn, baseCh) = letterKeys[i]
+            val ch = if (isShift) baseCh.uppercaseChar() else baseCh
+            btn.text = transformChar(ch)
         }
         shiftBtn?.text = if (isShift) "⬆" else "⇧"
         shiftBtn?.setTextColor(Color.parseColor(if (isShift) p.accent else p.textPrimary))
@@ -205,9 +200,10 @@ class CustomKeyboardService : InputMethodService() {
 
     private fun renderKeyboard() {
         rootContainer.removeAllViews()
+        overlayLayer.removeAllViews()
         letterKeys.clear()
         val prefs = getSharedPreferences("keyboard_prefs", Context.MODE_PRIVATE)
-        val (palette, _, keyAlpha) = getActivePalette()
+        val (palette, isDark, keyAlpha) = getActivePalette()
         activePalette = palette
 
         val bgFile = File(filesDir, "custom_bg.jpg")
@@ -221,7 +217,7 @@ class CustomKeyboardService : InputMethodService() {
 
         val kHeight = getKeyHeightDp()
         when (currentLayer) {
-            0 -> renderLetters(palette, kHeight, keyAlpha)
+            0 -> renderLetters(palette, kHeight, isDark, keyAlpha)
             1 -> renderNumbers(palette, kHeight, keyAlpha)
             2 -> renderSymbols(palette, kHeight, keyAlpha)
         }
@@ -251,29 +247,29 @@ class CustomKeyboardService : InputMethodService() {
 
         bottomRow.addView(createIosKey("espacio", 4.3f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 15f, kHeight, keyAlpha) {
             playSound(1)
+            overlayLayer.removeAllViews()
             currentInputConnection?.commitText(" ", 1)
         })
 
         bottomRow.addView(createIosKey("intro", 1.85f, palette.accent, palette.bgKeyShadow, palette.accent, palette.accentText, 15f, kHeight, 100) {
             playSound(1)
+            overlayLayer.removeAllViews()
             sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
         })
         rootContainer.addView(bottomRow)
     }
 
-    private fun renderLetters(palette: ThemePalette, kHeight: Int, alphaPct: Int) {
-        val rows = listOf("qwertyuiop", "asdfghjkl")
-        for (rIdx in rows.indices) {
-            val rowLayout = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                if (rIdx == 1) setPadding(dp(14), 0, dp(14), 0)
-            }
-            for (ch in rows[rIdx]) {
-                addLetterButton(rowLayout, ch, palette, kHeight, alphaPct)
+    private fun renderLetters(palette: ThemePalette, kHeight: Int, isDark: Boolean, alphaPct: Int) {
+        // Fila 1: 10 teclas (qwertyuiop) y Fila 2: 10 teclas completas en español (asdfghjklñ)
+        for (row in listOf("qwertyuiop", "asdfghjklñ")) {
+            val rowLayout = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (ch in row) {
+                addLetterButton(rowLayout, ch, palette, kHeight, isDark, alphaPct)
             }
             rootContainer.addView(rowLayout)
         }
 
+        // Fila 3: Shift + zxcvbnm + Backspace
         val row3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val sBtn = createIosKey(if (isShift) "⬆" else "⇧", 1.35f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, if (isShift) palette.accent else palette.textPrimary, 18f, kHeight, alphaPct) {
             playSound(1); isShift = !isShift; updateShiftFast()
@@ -282,70 +278,145 @@ class CustomKeyboardService : InputMethodService() {
         row3.addView(sBtn)
 
         for (ch in "zxcvbnm") {
-            addLetterButton(row3, ch, palette, kHeight, alphaPct)
+            addLetterButton(row3, ch, palette, kHeight, isDark, alphaPct)
         }
         row3.addView(createBackspaceKey(palette, kHeight, alphaPct))
         rootContainer.addView(row3)
     }
 
-    private fun addLetterButton(parent: LinearLayout, baseCh: Char, palette: ThemePalette, kHeight: Int, alphaPct: Int) {
-        val hint = subHintsMap[baseCh] ?: ""
+    private fun addLetterButton(parent: LinearLayout, baseCh: Char, palette: ThemePalette, kHeight: Int, isDark: Boolean, alphaPct: Int) {
         val displayCh = if (isShift) baseCh.uppercaseChar() else baseCh
-        val btn = createIosKey(buildDualLabel(transformChar(displayCh), hint, palette.textHint), 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 19f, kHeight, alphaPct) {
-            playSound(0)
-            val actualCh = if (isShift) baseCh.uppercaseChar() else baseCh
-            currentInputConnection?.commitText(transformChar(actualCh), 1)
-            if (isShift) { isShift = false; updateShiftFast() }
-        }
-        btn.setOnLongClickListener {
-            playSound(0)
-            val options = longPressMap[baseCh]
-            if (!options.isNullOrEmpty()) {
-                if (options.size == 1) {
-                    currentInputConnection?.commitText(options[0], 1)
-                } else {
-                    showSafeAlternativesDialog(options)
+        val btn = createIosKey(transformChar(displayCh), 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 22f, kHeight, alphaPct) {}
+        letterKeys.add(Pair(btn, baseCh))
+
+        val handler = Handler(Looper.getMainLooper())
+        var popupActive = false
+        var startRawX = 0f
+        var selectedIdx = 0
+        var styledOptions: List<String> = emptyList()
+        var pillViews: List<TextView> = emptyList()
+
+        val longPressTask = Runnable {
+            val rawAlts = longPressMap[baseCh]
+            if (!rawAlts.isNullOrEmpty()) {
+                popupActive = true
+                selectedIdx = 0
+                styledOptions = rawAlts.map { s ->
+                    if (s.length == 1 && s[0].isLetter()) transformChar(if (isShift) s[0].uppercaseChar() else s[0]) else s
                 }
+                pillViews = showAlternativesOverlay(btn, styledOptions, palette, isDark)
             }
-            if (isShift) { isShift = false; updateShiftFast() }
-            true
         }
-        letterKeys.add(KeyHolder(btn, baseCh, hint))
+
+        btn.setOnTouchListener { v, event ->
+            val currentCh = if (isShift) baseCh.uppercaseChar() else baseCh
+            val styledCh = transformChar(currentCh)
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    overlayLayer.removeAllViews()
+                    popupActive = false
+                    startRawX = event.rawX
+                    v.isPressed = true
+                    playSound(0)
+                    if (longPressMap.containsKey(baseCh)) {
+                        handler.postDelayed(longPressTask, 260)
+                    }
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (popupActive && pillViews.isNotEmpty()) {
+                        val diff = event.rawX - startRawX
+                        val newIdx = (diff / dp(36)).toInt().coerceIn(0, pillViews.size - 1)
+                        if (newIdx != selectedIdx) {
+                            selectedIdx = newIdx
+                            for (i in pillViews.indices) {
+                                val tv = pillViews[i]
+                                val isSel = (i == selectedIdx)
+                                tv.setTextColor(Color.parseColor(if (isSel) palette.accentText else palette.textPrimary))
+                                tv.background = GradientDrawable().apply {
+                                    setColor(Color.parseColor(if (isSel) palette.accent else "transparent"))
+                                    cornerRadius = dp(8).toFloat()
+                                }
+                            }
+                        }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    v.isPressed = false
+                    handler.removeCallbacks(longPressTask)
+                    if (popupActive) {
+                        if (styledOptions.isNotEmpty()) {
+                            currentInputConnection?.commitText(styledOptions[selectedIdx], 1)
+                        }
+                        overlayLayer.removeAllViews()
+                        popupActive = false
+                    } else {
+                        currentInputConnection?.commitText(styledCh, 1)
+                    }
+                    if (isShift) { isShift = false; updateShiftFast() }
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    v.isPressed = false
+                    handler.removeCallbacks(longPressTask)
+                    overlayLayer.removeAllViews()
+                    popupActive = false
+                    true
+                }
+                else -> false
+            }
+        }
         parent.addView(btn)
     }
 
-    private fun showSafeAlternativesDialog(options: List<String>) {
-        try {
-            val styledOptions = options.map { str ->
-                if (str.length == 1 && str[0].isLetter()) transformChar(if (isShift) str[0].uppercaseChar() else str[0]) else str
-            }.toTypedArray()
-
-            val builder = android.app.AlertDialog.Builder(this)
-                .setItems(styledOptions) { dialog, which ->
-                    playSound(0)
-                    currentInputConnection?.commitText(styledOptions[which], 1)
-                    dialog.dismiss()
-                }
-            val dialog = builder.create()
-            dialog.window?.let { win ->
-                val lp = win.attributes
-                lp.token = rootContainer.windowToken
-                lp.type = WindowManager.LayoutParams.TYPE_APPLICATION_ATTACHED_DIALOG
-                win.attributes = lp
-                win.addFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
+    private fun showAlternativesOverlay(anchor: View, options: List<String>, palette: ThemePalette, isDark: Boolean): List<TextView> {
+        overlayLayer.removeAllViews()
+        val listViews = mutableListOf<TextView>()
+        val strip = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(6), dp(5), dp(6), dp(5))
+            elevation = dp(8).toFloat()
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor(if (isDark) "#2C2C2E" else "#FFFFFF"))
+                cornerRadius = dp(12).toFloat()
+                setStroke(dp(1), Color.parseColor(if (isDark) "#545458" else "#C7C7CC"))
             }
-            dialog.show()
-        } catch (_: Exception) {
-            // Respaldo infalible si el fabricante bloquea diálogos sobre IME
-            currentInputConnection?.commitText(options.first(), 1)
         }
+        for (i in options.indices) {
+            val tv = TextView(this).apply {
+                text = options[i]
+                textSize = 22f
+                gravity = Gravity.CENTER
+                setPadding(dp(12), dp(5), dp(12), dp(5))
+                setTextColor(Color.parseColor(if (i == 0) palette.accentText else palette.textPrimary))
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor(if (i == 0) palette.accent else "transparent"))
+                    cornerRadius = dp(8).toFloat()
+                }
+            }
+            listViews.add(tv)
+            strip.addView(tv)
+        }
+        strip.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+        val totalW = rootContainer.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+        val rowView = anchor.parent as? View
+        val leftX = (anchor.left + (anchor.width - strip.measuredWidth) / 2).coerceIn(dp(6), (totalW - strip.measuredWidth - dp(6)).coerceAtLeast(dp(6)))
+        val topY = ((rowView?.top ?: 0) - strip.measuredHeight - dp(2)).coerceAtLeast(dp(2))
+
+        val params = FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT).apply {
+            leftMargin = leftX
+            topMargin = topY
+        }
+        overlayLayer.addView(strip, params)
+        return listViews
     }
 
     private fun renderNumbers(palette: ThemePalette, kHeight: Int, alphaPct: Int) {
         for (r in listOf(listOf("1","2","3","4","5","6","7","8","9","0"), listOf("-","/",":",";","(",")","$","&","@","\""))) {
             val rowLayout = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             for (sym in r) {
-                rowLayout.addView(createIosKey(sym, 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 20f, kHeight, alphaPct) {
+                rowLayout.addView(createIosKey(sym, 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 21f, kHeight, alphaPct) {
                     playSound(0); currentInputConnection?.commitText(sym, 1)
                 })
             }
@@ -356,7 +427,7 @@ class CustomKeyboardService : InputMethodService() {
             playSound(1); currentLayer = 2; renderKeyboard()
         })
         for (sym in listOf(".",",","?","!","'","¿","¡")) {
-            row3.addView(createIosKey(sym, 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 20f, kHeight, alphaPct) {
+            row3.addView(createIosKey(sym, 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 21f, kHeight, alphaPct) {
                 playSound(0); currentInputConnection?.commitText(sym, 1)
             })
         }
@@ -368,7 +439,7 @@ class CustomKeyboardService : InputMethodService() {
         for (r in listOf(listOf("[","]","{","}","#","%","^","*","+","="), listOf("_","\\","|","~","<",">","€","£","¥","•"))) {
             val rowLayout = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             for (sym in r) {
-                rowLayout.addView(createIosKey(sym, 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 20f, kHeight, alphaPct) {
+                rowLayout.addView(createIosKey(sym, 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 21f, kHeight, alphaPct) {
                     playSound(0); currentInputConnection?.commitText(sym, 1)
                 })
             }
@@ -379,7 +450,7 @@ class CustomKeyboardService : InputMethodService() {
             playSound(1); currentLayer = 1; renderKeyboard()
         })
         for (sym in listOf(".",",","?","!","'","°","√")) {
-            row3.addView(createIosKey(sym, 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 20f, kHeight, alphaPct) {
+            row3.addView(createIosKey(sym, 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 21f, kHeight, alphaPct) {
                 playSound(0); currentInputConnection?.commitText(sym, 1)
             })
         }
@@ -395,7 +466,7 @@ class CustomKeyboardService : InputMethodService() {
         }
         btn.setOnTouchListener { v, event ->
             when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { v.isPressed = true; playSound(2); performDelete(); handler.postDelayed(deleteLoop, 320); true }
+                MotionEvent.ACTION_DOWN -> { overlayLayer.removeAllViews(); v.isPressed = true; playSound(2); performDelete(); handler.postDelayed(deleteLoop, 320); true }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { v.isPressed = false; handler.removeCallbacks(deleteLoop); true }
                 else -> false
             }
@@ -435,13 +506,13 @@ class CustomKeyboardService : InputMethodService() {
             text = label
             isAllCaps = false
             textSize = textSizeSp
-            setLineSpacing(0f, 0.85f)
+            typeface = Typeface.SANS_SERIF
             setTextColor(Color.parseColor(textColorHex))
             background = states
             gravity = Gravity.CENTER
-            setPadding(0, dp(1), 0, dp(2))
+            setPadding(0, 0, 0, 0)
             minimumWidth = 0; minWidth = 0; minimumHeight = dp(heightDp); minHeight = dp(heightDp)
-            layoutParams = LinearLayout.LayoutParams(0, dp(heightDp), weight).apply { setMargins(dp(2), dp(3), dp(2), dp(3)) }
+            layoutParams = LinearLayout.LayoutParams(0, dp(heightDp), weight).apply { setMargins(dp(2), dp(4), dp(2), dp(4)) }
             setOnClickListener { onClick() }
         }
     }
