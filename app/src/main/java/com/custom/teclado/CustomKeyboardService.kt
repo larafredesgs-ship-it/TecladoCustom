@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.text.InputType
 import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -225,6 +226,12 @@ class CustomKeyboardService : InputMethodService() {
         super.onStartInputView(info, restarting)
         refreshCache()
         reloadSounds()
+        val inputClass = (info?.inputType ?: 0) and InputType.TYPE_MASK_CLASS
+        currentLayer = if (
+            inputClass == InputType.TYPE_CLASS_NUMBER ||
+            inputClass == InputType.TYPE_CLASS_PHONE ||
+            inputClass == InputType.TYPE_CLASS_DATETIME
+        ) 5 else if (currentLayer == 5) 0 else currentLayer
         if (::rootContainer.isInitialized) {
             clearOverlay()
             renderKeyboard()
@@ -469,7 +476,8 @@ class CustomKeyboardService : InputMethodService() {
 
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             val w = MeasureSpec.getSize(widthMeasureSpec)
-            val h = (rowHeightPx * 5).coerceAtLeast(dp(220))
+            val rowsCount = if (currentLayer == 5) 4 else 5
+            val h = (rowHeightPx * rowsCount).coerceAtLeast(dp(if (currentLayer == 5) 190 else 220))
             setMeasuredDimension(w, h)
         }
 
@@ -480,6 +488,25 @@ class CustomKeyboardService : InputMethodService() {
 
         private fun buildKeys() {
             keys.clear()
+            if (currentLayer == 5) {
+                // Fila 0: 1 2 3 -
+                for (d in listOf("1", "2", "3")) keys.add(CanvasKey("numpad_$d", d, 0, 1f, false))
+                keys.add(CanvasKey("numpad_-", "-", 0, 1f, true))
+                // Fila 1: 4 5 6 espacio
+                for (d in listOf("4", "5", "6")) keys.add(CanvasKey("numpad_$d", d, 1, 1f, false))
+                keys.add(CanvasKey("space", "␣", 1, 1f, true, soundType = 1))
+                // Fila 2: 7 8 9 borrar
+                for (d in listOf("7", "8", "9")) keys.add(CanvasKey("numpad_$d", d, 2, 1f, false))
+                keys.add(CanvasKey("back", "⌫", 2, 1f, true, soundType = 2))
+                // Fila 3: . 0 , ABC intro
+                keys.add(CanvasKey("numpad_.", ".", 3, 0.8f, true))
+                keys.add(CanvasKey("numpad_0", "0", 3, 1f, false))
+                keys.add(CanvasKey("numpad_,", ",", 3, 0.8f, true))
+                keys.add(CanvasKey("mode_toggle", "ABC", 3, 0.6f, true, soundType = 1))
+                keys.add(CanvasKey("enter", "➔", 3, 0.8f, true, isAccentWhenActive = true, soundType = 1))
+                if (width > 0) layoutKeys(width)
+                return
+            }
             for (d in listOf("1","2","3","4","5","6","7","8","9","0")) {
                 keys.add(CanvasKey("topnum_$d", transformChar(d[0]), 0, 1f, false, baseChar = d[0]))
             }
