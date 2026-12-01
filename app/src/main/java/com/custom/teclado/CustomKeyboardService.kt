@@ -36,6 +36,9 @@ class CustomKeyboardService : InputMethodService() {
     private var currentFontMode = 0
     private var currentLayer = 0 // 0=ABC, 1=?123, 2==\<, 3=Emojis, 4=Clipboard
     private var isShift = false
+    private var isCapsLock = false
+    private var lastShiftTapMs = 0L
+    private var lastSpaceTapMs = 0L
     private var currentEmojiCat = 0
 
     private lateinit var frameWrapper: FrameLayout
@@ -455,7 +458,7 @@ class CustomKeyboardService : InputMethodService() {
                         val c = if (isShift) ch.uppercaseChar() else ch
                         keys.add(CanvasKey("ch_$ch", transformChar(c), 1, 1f, false, baseChar = ch))
                     }
-                    keys.add(CanvasKey("shift", if (isShift) "⬆" else "⇧", 2, 1.4f, true, isAccentWhenActive = isShift, soundType = 1))
+                    keys.add(CanvasKey("shift", when { isCapsLock -> "⇪"; isShift -> "⬆"; else -> "⇧" }, 2, 1.4f, true, isAccentWhenActive = (isShift || isCapsLock), soundType = 1))
                     for (ch in "zxcvbnm") {
                         val c = if (isShift) ch.uppercaseChar() else ch
                         keys.add(CanvasKey("ch_$ch", transformChar(c), 2, 1f, false, baseChar = ch))
@@ -523,7 +526,7 @@ class CustomKeyboardService : InputMethodService() {
         fun updateShiftLabelsOnly() {
             for (k in keys) {
                 if (k.id == "shift") {
-                    k.label = if (isShift) "⬆" else "⇧"
+                    k.label = when { isCapsLock -> "⇪"; isShift -> "⬆"; else -> "⇧" }
                 } else if (k.baseChar.isLetter()) {
                     val c = if (isShift) k.baseChar.uppercaseChar() else k.baseChar
                     k.label = transformChar(c)
@@ -666,7 +669,17 @@ class CustomKeyboardService : InputMethodService() {
 
             when (k.id) {
                 "shift" -> {
-                    isShift = !isShift
+                    val now = SystemClock.uptimeMillis()
+                    if (isCapsLock) {
+                        isCapsLock = false
+                        isShift = false
+                    } else if (isShift && now - lastShiftTapMs < 320L) {
+                        isCapsLock = true
+                        isShift = true
+                    } else {
+                        isShift = !isShift
+                    }
+                    lastShiftTapMs = now
                     updateShiftLabelsOnly()
                 }
                 "back" -> {
@@ -703,7 +716,7 @@ class CustomKeyboardService : InputMethodService() {
                     val out = k.label
                     currentInputConnection?.commitText(out, 1)
                     st.committedLen = out.length
-                    if (isShift && k.baseChar.isLetter()) {
+                    if (isShift && !isCapsLock && k.baseChar.isLetter()) {
                         isShift = false
                         updateShiftLabelsOnly()
                     }
