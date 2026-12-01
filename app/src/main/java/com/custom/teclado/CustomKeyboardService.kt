@@ -182,8 +182,8 @@ class CustomKeyboardService : InputMethodService() {
         prefSoundVol = prefs.getInt("sound_volume", 85) / 100f
         prefVibrateEnabled = prefs.getBoolean("vibrate_enabled", true)
         prefVibrateMs = prefs.getInt("vibrate_duration", 18)
-        prefKeyPopup = prefs.getBoolean("key_popup_enabled", true)
-        prefKeyEffect = prefs.getInt("key_effect_mode", 1)
+        prefKeyPopup = true
+        prefKeyEffect = 0
         cachedThemeMode = prefs.getInt("theme_mode", 0)
         cachedKeyAlpha = prefs.getInt("key_alpha", 85)
         cachedNeonBorder = prefs.getBoolean("neon_border", false)
@@ -354,7 +354,13 @@ class CustomKeyboardService : InputMethodService() {
         }
 
         syncSystemNavigationBar(Color.parseColor(palette.bgRoot), isDark)
-        renderUtilityStrip(palette, keyAlpha)
+        if (currentLayer == 3 || currentLayer == 4) {
+            stripRow.visibility = View.VISIBLE
+            renderUtilityStrip(palette, keyAlpha)
+        } else {
+            stripRow.visibility = View.GONE
+            stripRow.removeAllViews()
+        }
 
         if (currentLayer == 3 || currentLayer == 4) {
             canvasView.visibility = View.GONE
@@ -742,7 +748,7 @@ class CustomKeyboardService : InputMethodService() {
             triggerHaptic()
             if (prefKeyEffect != 0) {
                 val now = SystemClock.uptimeMillis()
-                activeEffects.add(KeyEffectPulse(x, k.rect.centerY(), RectF(k.rect), now, (now % 97).toInt()))
+                // Sin efecto onda, RectF(k.rect), now, (now % 97).toInt()))
                 if (activeEffects.size > 24) activeEffects.removeAt(0)
             }
             val st = PointerState(k, x, x, wasShift = isShift)
@@ -979,6 +985,35 @@ class CustomKeyboardService : InputMethodService() {
                 setStroke(dp(1), Color.parseColor(if (isDark) "#545458" else "#C7C7CC"))
             }
         }
+        val toolsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(6))
+        }
+        val quickTools = listOf(
+            "😀" to { clearOverlay(); currentLayer = 3; renderKeyboard() },
+            "📋" to { clearOverlay(); currentLayer = 4; renderKeyboard() },
+            "🌐" to { clearOverlay(); try { (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker() } catch (_: Exception) {} },
+            "⚙️" to { clearOverlay(); try { startActivity(Intent(this, SettingsActivity::class.java).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }) } catch (_: Exception) {} },
+            "✕" to { clearOverlay() }
+        )
+        for ((icon, act) in quickTools) {
+            val tBtn = TextView(this).apply {
+                text = icon
+                textSize = 16f
+                gravity = Gravity.CENTER
+                setTextColor(Color.parseColor(palette.textPrimary))
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor(if (isDark) "#3A3A3C" else "#F2F2F7"))
+                    cornerRadius = dp(9).toFloat()
+                }
+                layoutParams = LinearLayout.LayoutParams(0, dp(36), 1f).apply { setMargins(dp(2), 0, dp(2), 0) }
+                setOnClickListener { playSound(1); act() }
+            }
+            toolsRow.addView(tBtn)
+        }
+        box.addView(toolsRow)
+
         for (rowIdx in fontLabels.indices step 3) {
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             for (c in 0 until 3) {
