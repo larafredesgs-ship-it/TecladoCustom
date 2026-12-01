@@ -58,6 +58,7 @@ class CustomKeyboardService : InputMethodService() {
     private var prefVibrateEnabled = true
     private var prefVibrateMs = 18
     private var prefKeyPopup = true
+    private var prefKeyEffect = 1
     private var cachedRadiusPx = 15f
     private var cachedThemeMode = 0
     private var cachedKeyAlpha = 85
@@ -182,6 +183,7 @@ class CustomKeyboardService : InputMethodService() {
         prefVibrateEnabled = prefs.getBoolean("vibrate_enabled", true)
         prefVibrateMs = prefs.getInt("vibrate_duration", 18)
         prefKeyPopup = prefs.getBoolean("key_popup_enabled", true)
+        prefKeyEffect = prefs.getInt("key_effect_mode", 1)
         cachedThemeMode = prefs.getInt("theme_mode", 0)
         cachedKeyAlpha = prefs.getInt("key_alpha", 85)
         cachedNeonBorder = prefs.getBoolean("neon_border", false)
@@ -391,6 +393,20 @@ class CustomKeyboardService : InputMethodService() {
     inner class KeyboardCanvasView(context: Context) : View(context) {
         private val keys = ArrayList<CanvasKey>(44)
         private val activeTouch = HashMap<Int, PointerState>()
+        inner class KeyEffectPulse(
+            val cx: Float,
+            val cy: Float,
+            val rect: RectF,
+            val startMs: Long,
+            val seed: Int
+        )
+        private val activeEffects = ArrayList<KeyEffectPulse>(24)
+        private val fxPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val fxTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.DEFAULT_BOLD
+        }
+
 
         private val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -578,6 +594,56 @@ class CustomKeyboardService : InputMethodService() {
                 canvas.drawText(k.label, r.centerX(), baseline, textPaint)
             }
 
+            if (prefKeyEffect != 0 && activeEffects.isNotEmpty()) {
+                val now = SystemClock.uptimeMillis()
+                val duration = 340f
+                val it = activeEffects.iterator()
+                while (it.hasNext()) {
+                    val ef = it.next()
+                    val t = (now - ef.startMs) / duration
+                    if (t >= 1f) {
+                        it.remove()
+                        continue
+                    }
+                    val inv = 1f - t
+                    val alpha = (inv * 230).toInt().coerceIn(0, 255)
+                    when (prefKeyEffect) {
+                        1 -> { // Onda expansiva estilo Theme Park
+                            fxPaint.style = Paint.Style.STROKE
+                            fxPaint.strokeWidth = dp(3) * inv + 1f
+                            fxPaint.color = Color.argb(alpha, Color.red(accentCol), Color.green(accentCol), Color.blue(accentCol))
+                            canvas.drawCircle(ef.cx, ef.cy, dp(10) + dp(52) * t, fxPaint)
+                        }
+                        2 -> { // Chispas / particulas
+                            fxPaint.style = Paint.Style.FILL
+                            fxPaint.color = Color.argb(alpha, Color.red(accentCol), Color.green(accentCol), Color.blue(accentCol))
+                            for (idx in 0 until 8) {
+                                val ang = (idx * 45.0 + ef.seed) * Math.PI / 180.0
+                                val dist = dp(8) + dp(44) * t
+                                val px = ef.cx + (Math.cos(ang) * dist).toFloat()
+                                val py = ef.cy + (Math.sin(ang) * dist).toFloat() - dp(12) * t
+                                canvas.drawCircle(px, py, dp(3) * inv + 1f, fxPaint)
+                            }
+                        }
+                        3 -> { // Aura neon en la tecla
+                            fxPaint.style = Paint.Style.STROKE
+                            fxPaint.strokeWidth = dp(4) * inv + 1f
+                            fxPaint.color = Color.argb(alpha, Color.red(accentCol), Color.green(accentCol), Color.blue(accentCol))
+                            val pad = dp(4) * t
+                            canvas.drawRoundRect(ef.rect.left - pad, ef.rect.top - pad, ef.rect.right + pad, ef.rect.bottom + pad, cachedRadiusPx + pad, cachedRadiusPx + pad, fxPaint)
+                        }
+                        4 -> { // Estrellas y corazones flotantes
+                            fxTextPaint.color = Color.argb(alpha, Color.red(accentCol), Color.green(accentCol), Color.blue(accentCol))
+                            fxTextPaint.textSize = sp(13f + 4f * inv)
+                            val sym = if (ef.seed % 2 == 0) "✦" else "♥"
+                            val drift = ((ef.seed % 21) - 10) * t * 1.5f
+                            canvas.drawText(sym, ef.cx + drift, ef.rect.top - dp(6) - dp(36) * t, fxTextPaint)
+                        }
+                    }
+                }
+                if (activeEffects.isNotEmpty()) postInvalidateOnAnimation()
+            }
+
             if (prefKeyPopup && overlayLayer.childCount == 0) {
                 for (st in activeTouch.values) {
                     val k = st.key
@@ -664,6 +730,11 @@ class CustomKeyboardService : InputMethodService() {
         private fun handleKeyDown(pid: Int, k: CanvasKey, x: Float) {
             playSound(k.soundType)
             triggerHaptic()
+            if (prefKeyEffect != 0) {
+                val now = SystemClock.uptimeMillis()
+                activeEffects.add(KeyEffectPulse(x, k.rect.centerY(), RectF(k.rect), now, (now % 97).toInt()))
+                if (activeEffects.size > 24) activeEffects.removeAt(0)
+            }
             val st = PointerState(k, x, x, wasShift = isShift)
             activeTouch[pid] = st
 
