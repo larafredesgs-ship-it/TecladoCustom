@@ -38,7 +38,7 @@ class CustomKeyboardService : InputMethodService() {
     private var shiftKeyView: TextView? = null
     private var prefSoundEnabled = true; private var prefSoundVol = 0.85f; private var cachedRadiusPx = 15f; private var cachedKeyHeightDp = 46; private var cachedThemeMode = 0; private var cachedKeyAlpha = 85; private var cachedNeonBorder = false; private var cachedCustomBg = "#121212"; private var cachedCustomKey = "#262626"; private var cachedCustomAccent = "#00E5FF"; private val mainHandler = Handler(Looper.getMainLooper())
     private val audioThread = HandlerThread("KeyAudioThread", android.os.Process.THREAD_PRIORITY_AUDIO).apply { start() }
-    private val audioHandler by lazy { Handler(audioThread.looper) }
+    private val audioHandler by lazy { Handler(audioThread.looper) }; @Volatile private var lastSoundTimeMs = 0L
     private var activePalette: ThemePalette? = null; private var cachedBgDrawable: BitmapDrawable? = null; private var cachedBgTime = -1L
     private val clipboardHistory = mutableListOf<String>(); private val pinnedClips = mutableSetOf<String>()
     private var clipListener: ClipboardManager.OnPrimaryClipChangedListener? = null
@@ -88,7 +88,7 @@ class CustomKeyboardService : InputMethodService() {
     override fun onCreate() {
         super.onCreate()
         val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
-        soundPool = SoundPool.Builder().setMaxStreams(12).setAudioAttributes(attrs).build()
+        soundPool = SoundPool.Builder().setMaxStreams(4).setAudioAttributes(attrs).build()
         refreshCache(); reloadSounds(); loadClipboardState(); setupClipboardWatcher()
     }
     private fun loadClipboardState() {
@@ -712,23 +712,14 @@ class CustomKeyboardService : InputMethodService() {
     }
     private fun buildBaseTextView(label: CharSequence, weight: Float, bgHex: String, shadowHex: String, pressedHex: String, textColorHex: String, textSizeSp: Float, heightDp: Int, alphaPct: Int): TextView {
         val strokeColor = if (cachedNeonBorder) activePalette?.let { Color.parseColor(it.accent) } ?: 0 else 0
-        val normGd = GradientDrawable().apply {
+        val gd = GradientDrawable().apply {
             setColor(applyAlpha(bgHex, alphaPct))
             cornerRadius = cachedRadiusPx
             if (strokeColor != 0) setStroke(dp(1), strokeColor)
         }
-        val pressGd = GradientDrawable().apply {
-            setColor(applyAlpha(pressedHex, alphaPct))
-            cornerRadius = cachedRadiusPx
-            if (strokeColor != 0) setStroke(dp(1), strokeColor)
-        }
-        val states = StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_pressed), pressGd)
-            addState(intArrayOf(), normGd)
-        }
         return TextView(this).apply {
             text = label; textSize = textSizeSp; typeface = Typeface.SANS_SERIF
-            setTextColor(Color.parseColor(textColorHex)); background = states
+            setTextColor(Color.parseColor(textColorHex)); background = gd
             gravity = Gravity.CENTER; includeFontPadding = false; isSoundEffectsEnabled = false
             setPadding(0, 0, 0, 0)
             layoutParams = LinearLayout.LayoutParams(0, dp(heightDp), weight).apply { setMargins(dp(2), dp(4), dp(2), dp(4)) }
@@ -737,6 +728,9 @@ class CustomKeyboardService : InputMethodService() {
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
     private fun playSound(type: Int) {
         if (!prefSoundEnabled || prefSoundVol <= 0f) return
+        val now = android.os.SystemClock.uptimeMillis()
+        if (type == 0 && now - lastSoundTimeMs < 28L) return
+        lastSoundTimeMs = now
         val sid = when (type) {
             1 -> if (spaceSoundId != 0) spaceSoundId else clickSoundId
             2 -> if (deleteSoundId != 0) deleteSoundId else clickSoundId
