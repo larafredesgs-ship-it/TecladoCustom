@@ -56,20 +56,31 @@ class CustomKeyboardService : InputMethodService() {
     private val longPressMap = mapOf(
         'q' to listOf("1"),
         'w' to listOf("2"),
-        'e' to listOf("é", "è", "ë", "ê", "3"),
+        'e' to listOf("3", "é", "è", "ë", "ê"),
         'r' to listOf("4"),
         't' to listOf("5"),
         'y' to listOf("6", "ý"),
-        'u' to listOf("ú", "ù", "ü", "û", "7"),
-        'i' to listOf("í", "ì", "ï", "î", "8"),
-        'o' to listOf("ó", "ò", "ö", "ô", "õ", "ø", "9"),
+        'u' to listOf("7", "ú", "ù", "ü", "û"),
+        'i' to listOf("8", "í", "ì", "ï", "î"),
+        'o' to listOf("9", "ó", "ò", "ö", "ô", "õ", "ø"),
         'p' to listOf("0"),
-        'a' to listOf("á", "à", "ä", "â", "ã", "å", "æ"),
-        's' to listOf("ß", "ś", "š"),
-        'd' to listOf("ð"),
-        'c' to listOf("ç", "ć", "č"),
-        'n' to listOf("ń"),
-        'ñ' to listOf("n")
+        'a' to listOf("@", "á", "à", "ä", "â", "ã", "å", "æ"),
+        's' to listOf("#", "ß", "ś", "š"),
+        'd' to listOf("$", "ð"),
+        'f' to listOf("_"),
+        'g' to listOf("&"),
+        'h' to listOf("-"),
+        'j' to listOf("+"),
+        'k' to listOf("("),
+        'l' to listOf(")"),
+        'ñ' to listOf("/"),
+        'z' to listOf("*"),
+        'x' to listOf("\""),
+        'c' to listOf("'", "ç", "ć", "č"),
+        'v' to listOf(":"),
+        'b' to listOf(";"),
+        'n' to listOf("!", "¡", "ń"),
+        'm' to listOf("?", "¿")
     )
 
     private val boldMap = mapOf(
@@ -327,8 +338,18 @@ class CustomKeyboardService : InputMethodService() {
                 }
                 MotionEvent.ACTION_MOVE -> {
                     if (popupActive && pillViews.isNotEmpty()) {
-                        val diff = event.rawX - startRawX
-                        val newIdx = (diff / dp(36)).toInt().coerceIn(0, pillViews.size - 1)
+                        var newIdx = selectedIdx
+                        val rx = event.rawX
+                        val loc = IntArray(2)
+                        for (i in pillViews.indices) {
+                            pillViews[i].getLocationOnScreen(loc)
+                            if (rx >= loc[0] && rx <= loc[0] + pillViews[i].width) {
+                                newIdx = i
+                                break
+                            }
+                        }
+                        if (rx < IntArray(2).also { pillViews.first().getLocationOnScreen(it) }[0]) newIdx = 0
+                        if (rx > IntArray(2).also { pillViews.last().getLocationOnScreen(it) }[0] + pillViews.last().width) newIdx = pillViews.size - 1
                         if (newIdx != selectedIdx) {
                             selectedIdx = newIdx
                             for (i in pillViews.indices) {
