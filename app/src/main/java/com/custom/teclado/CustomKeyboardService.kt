@@ -476,8 +476,11 @@ class CustomKeyboardService : InputMethodService() {
 
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             val w = MeasureSpec.getSize(widthMeasureSpec)
-            val rowsCount = if (currentLayer == 5) 4 else 5
-            val h = (rowHeightPx * rowsCount).coerceAtLeast(dp(if (currentLayer == 5) 190 else 220))
+            val totalRowsFactor = when (currentLayer) {
+                5, 1 -> 4.0f
+                else -> 4.80f
+            }
+            val h = (rowHeightPx * totalRowsFactor).toInt().coerceAtLeast(dp(if (currentLayer == 5 || currentLayer == 1) 185 else 215))
             setMeasuredDimension(w, h)
         }
 
@@ -507,8 +510,10 @@ class CustomKeyboardService : InputMethodService() {
                 if (width > 0) layoutKeys(width)
                 return
             }
-            for (d in listOf("1","2","3","4","5","6","7","8","9","0")) {
-                keys.add(CanvasKey("topnum_$d", transformChar(d[0]), 0, 1f, false, baseChar = d[0]))
+            if (currentLayer != 1) {
+                for (d in listOf("1","2","3","4","5","6","7","8","9","0")) {
+                    keys.add(CanvasKey("topnum_$d", transformChar(d[0]), 0, 1f, false, baseChar = d[0]))
+                }
             }
             when (currentLayer) {
                 0 -> {
@@ -570,18 +575,21 @@ class CustomKeyboardService : InputMethodService() {
 
         private fun layoutKeys(totalW: Int) {
             if (totalW <= 0 || rowHeightPx <= 0) return
+            var curY = 0f
             for (r in 0..4) {
                 val rowKeys = keys.filter { it.row == r }
                 val totalWeight = rowKeys.sumOf { it.weight.toDouble() }.toFloat()
                 if (totalWeight <= 0f) continue
+                val thisRowH = if (r == 0 && (currentLayer == 0 || currentLayer == 2)) rowHeightPx * 0.80f else rowHeightPx.toFloat()
                 var curX = 0f
-                val topY = r * rowHeightPx.toFloat()
-                val botY = topY + rowHeightPx
+                val topY = curY
+                val botY = topY + thisRowH
                 for (k in rowKeys) {
                     val kw = (k.weight / totalWeight) * totalW
                     k.rect.set(curX + marginX, topY + marginY, curX + kw - marginX, botY - marginY)
                     curX += kw
                 }
+                curY += thisRowH
             }
         }
 
