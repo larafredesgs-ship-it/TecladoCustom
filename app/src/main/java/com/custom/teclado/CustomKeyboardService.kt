@@ -1317,6 +1317,90 @@ class CustomKeyboardService : InputMethodService() {
         "papa" to "papá", "mama" to "mamá", "peru" to "Perú", "mexico" to "México"
     )
 
+    private val dictRank = HashMap<String, Int>(12500)
+    private val dictWordsList = ArrayList<String>(12500)
+    private var dictLoaded = false
+
+    private fun ensureDictionaryLoaded() {
+        if (dictLoaded) return
+        dictLoaded = true
+        try {
+            assets.open("es_dict.txt").bufferedReader().useLines { lines ->
+                var idx = 0
+                lines.forEach { raw ->
+                    val w = raw.trim().lowercase()
+                    if (w.isNotEmpty() && !dictRank.containsKey(w)) {
+                        dictRank[w] = idx++
+                        dictWordsList.add(w)
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun stripAccents(str: String): String {
+        return str
+            .replace('á', 'a').replace('é', 'e').replace('í', 'i')
+            .replace('ó', 'o').replace('ú', 'u').replace('ü', 'u')
+    }
+
+    private fun isEditDistanceOne(a: String, b: String): Boolean {
+        val la = a.length
+        val lb = b.length
+        if (kotlin.math.abs(la - lb) > 1) return false
+        var i = 0
+        var j = 0
+        var edits = 0
+        while (i < la && j < lb) {
+            if (a[i] == b[j]) {
+                i++; j++
+            } else {
+                // Transposicion de dos letras adyacentes (ej. "ahroa" -> "ahora")
+                if (edits == 0 && i + 1 < la && j + 1 < lb && a[i] == b[j + 1] && a[i + 1] == b[j]) {
+                    edits++
+                    i += 2; j += 2
+                    continue
+                }
+                edits++
+                if (edits > 1) return false
+                if (la > lb) i++
+                else if (lb > la) j++
+                else { i++; j++ }
+            }
+        }
+        if (i < la || j < lb) edits++
+        return edits == 1
+    }
+
+    private fun findBestGboardCorrection(rawLower: String): String? {
+        ensureDictionaryLoaded()
+        if (rawLower.length < 2 || dictWordsList.isEmpty()) return null
+        if (dictRank.containsKey(rawLower)) return null
+        if (ignoredAutoWords.contains(rawLower) || (learnedWordsCount[rawLower] ?: 0) >= 2) return null
+
+        // 1. Coincidencia exacta sin tilde (ej. "cancion" -> "canción", "esta" -> no toca si existe sin tilde)
+        val plain = stripAccents(rawLower)
+        var bestWord: String? = null
+        var bestRank = Int.MAX_VALUE
+
+        // Buscar solo dentro de las 6000 palabras mas frecuentes para velocidad instantanea (<1ms)
+        val limit = minOf(dictWordsList.size, 6000)
+        for (i in 0 until limit) {
+            val cand = dictWordsList[i]
+            if (kotlin.math.abs(cand.length - rawLower.length) > 1) continue
+            if (stripAccents(cand) == plain) {
+                return cand
+            }
+            if (rawLower.length >= 3 && isEditDistanceOne(rawLower, cand)) {
+                if (i < bestRank) {
+                    bestRank = i
+                    bestWord = cand
+                }
+            }
+        }
+        return bestWord
+    }
+
     private fun applyAutoAccentBeforeSeparator() {
         val ic = currentInputConnection ?: return
         val before = ic.getTextBeforeCursor(28, 0)?.toString() ?: return
