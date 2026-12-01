@@ -469,7 +469,7 @@ class CustomKeyboardService : InputMethodService() {
 
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             val w = MeasureSpec.getSize(widthMeasureSpec)
-            val h = (rowHeightPx * 4).coerceAtLeast(dp(180))
+            val h = (rowHeightPx * 5).coerceAtLeast(dp(220))
             setMeasuredDimension(w, h)
         }
 
@@ -480,67 +480,70 @@ class CustomKeyboardService : InputMethodService() {
 
         private fun buildKeys() {
             keys.clear()
+            for (d in listOf("1","2","3","4","5","6","7","8","9","0")) {
+                keys.add(CanvasKey("topnum_$d", transformChar(d[0]), 0, 1f, false, baseChar = d[0]))
+            }
             when (currentLayer) {
                 0 -> {
                     for (ch in "qwertyuiop") {
                         val c = if (isShift) ch.uppercaseChar() else ch
-                        keys.add(CanvasKey("ch_$ch", transformChar(c), 0, 1f, false, baseChar = ch))
+                        keys.add(CanvasKey("ch_$ch", transformChar(c), 1, 1f, false, baseChar = ch))
                     }
                     for (ch in "asdfghjklñ") {
                         val c = if (isShift) ch.uppercaseChar() else ch
-                        keys.add(CanvasKey("ch_$ch", transformChar(c), 1, 1f, false, baseChar = ch))
-                    }
-                    keys.add(CanvasKey("shift", when { isCapsLock -> "⇪"; isShift -> "⬆"; else -> "⇧" }, 2, 1.4f, true, isAccentWhenActive = (isShift || isCapsLock), soundType = 1))
-                    for (ch in "zxcvbnm") {
-                        val c = if (isShift) ch.uppercaseChar() else ch
                         keys.add(CanvasKey("ch_$ch", transformChar(c), 2, 1f, false, baseChar = ch))
                     }
-                    keys.add(CanvasKey("back", "⌫", 2, 1.4f, true, soundType = 2))
+                    keys.add(CanvasKey("shift", when { isCapsLock -> "⇪"; isShift -> "⬆"; else -> "⇧" }, 3, 1.4f, true, isAccentWhenActive = (isShift || isCapsLock), soundType = 1))
+                    for (ch in "zxcvbnm") {
+                        val c = if (isShift) ch.uppercaseChar() else ch
+                        keys.add(CanvasKey("ch_$ch", transformChar(c), 3, 1f, false, baseChar = ch))
+                    }
+                    keys.add(CanvasKey("back", "⌫", 3, 1.4f, true, soundType = 2))
                 }
                 1 -> {
                     for (sym in listOf("1","2","3","4","5","6","7","8","9","0")) {
-                        keys.add(CanvasKey("num_$sym", transformChar(sym[0]), 0, 1f, false, baseChar = sym[0]))
+                        keys.add(CanvasKey("num_$sym", transformChar(sym[0]), 1, 1f, false, baseChar = sym[0]))
                     }
                     for (sym in listOf("@","#","$","_","&","-","+","(",")","/")) {
-                        keys.add(CanvasKey("sym_$sym", sym, 1, 1f, false))
-                    }
-                    keys.add(CanvasKey("to_sym2", "=\\<", 2, 1.4f, true, soundType = 1))
-                    for (sym in listOf("*","\"","'",":",";","!","?")) {
                         keys.add(CanvasKey("sym_$sym", sym, 2, 1f, false))
                     }
-                    keys.add(CanvasKey("back", "⌫", 2, 1.4f, true, soundType = 2))
+                    keys.add(CanvasKey("to_sym2", "=\\<", 3, 1.4f, true, soundType = 1))
+                    for (sym in listOf("*","\"","'",":",";","!","?")) {
+                        keys.add(CanvasKey("sym_$sym", sym, 3, 1f, false))
+                    }
+                    keys.add(CanvasKey("back", "⌫", 3, 1.4f, true, soundType = 2))
                 }
                 2 -> {
                     for (sym in listOf("~","`","|","•","√","π","÷","×","§","Δ")) {
-                        keys.add(CanvasKey("sym2_$sym", sym, 0, 1f, false))
-                    }
-                    for (sym in listOf("£","¢","€","¥","^","°","=","{","}","\\")) {
                         keys.add(CanvasKey("sym2_$sym", sym, 1, 1f, false))
                     }
-                    keys.add(CanvasKey("to_sym1", "?123", 2, 1.4f, true, soundType = 1))
-                    for (sym in listOf("%","©","®","™","✓","[","]")) {
+                    for (sym in listOf("£","¢","€","¥","^","°","=","{","}","\\")) {
                         keys.add(CanvasKey("sym2_$sym", sym, 2, 1f, false))
                     }
-                    keys.add(CanvasKey("back", "⌫", 2, 1.4f, true, soundType = 2))
+                    keys.add(CanvasKey("to_sym1", "?123", 3, 1.4f, true, soundType = 1))
+                    for (sym in listOf("%","©","®","™","✓","[","]")) {
+                        keys.add(CanvasKey("sym2_$sym", sym, 3, 1f, false))
+                    }
+                    keys.add(CanvasKey("back", "⌫", 3, 1.4f, true, soundType = 2))
                 }
             }
 
             // Fila 4 estilo Gboard
-            keys.add(CanvasKey("mode_toggle", if (currentLayer == 0) "?123" else "ABC", 3, 1.35f, true, soundType = 1))
-            keys.add(CanvasKey("font_menu", fontLabels[currentFontMode], 3, 1.15f, true, isAccentWhenActive = (currentFontMode != 0), soundType = 1))
+            keys.add(CanvasKey("mode_toggle", if (currentLayer == 0) "?123" else "ABC", 4, 1.35f, true, soundType = 1))
+            keys.add(CanvasKey("font_menu", fontLabels[currentFontMode], 4, 1.15f, true, isAccentWhenActive = (currentFontMode != 0), soundType = 1))
             val leftP = if (currentLayer == 2) "<" else ","
-            keys.add(CanvasKey("punct_l", leftP, 3, 0.95f, true))
-            keys.add(CanvasKey("space", "espacio", 3, 3.85f, false, soundType = 1))
+            keys.add(CanvasKey("punct_l", leftP, 4, 0.95f, true))
+            keys.add(CanvasKey("space", "espacio", 4, 3.85f, false, soundType = 1))
             val rightP = if (currentLayer == 2) ">" else "."
-            keys.add(CanvasKey("punct_r", rightP, 3, 0.95f, true, baseChar = rightP[0]))
-            keys.add(CanvasKey("enter", "intro", 3, 1.75f, true, soundType = 1))
+            keys.add(CanvasKey("punct_r", rightP, 4, 0.95f, true, baseChar = rightP[0]))
+            keys.add(CanvasKey("enter", "intro", 4, 1.75f, true, soundType = 1))
 
             if (width > 0) layoutKeys(width)
         }
 
         private fun layoutKeys(totalW: Int) {
             if (totalW <= 0 || rowHeightPx <= 0) return
-            for (r in 0..3) {
+            for (r in 0..4) {
                 val rowKeys = keys.filter { it.row == r }
                 val totalWeight = rowKeys.sumOf { it.weight.toDouble() }.toFloat()
                 if (totalWeight <= 0f) continue
