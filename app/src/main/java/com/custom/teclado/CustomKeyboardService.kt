@@ -36,7 +36,7 @@ class CustomKeyboardService : InputMethodService() {
     private val letterKeys = mutableListOf<Pair<TextView, Char>>()
     private var shiftKeyView: TextView? = null
     private var prefSoundEnabled = true; private var prefSoundVol = 0.85f; private var cachedRadiusPx = 15f; private var cachedKeyHeightDp = 46; private var cachedThemeMode = 0; private var cachedKeyAlpha = 85; private var cachedNeonBorder = false; private var cachedCustomBg = "#121212"; private var cachedCustomKey = "#262626"; private var cachedCustomAccent = "#00E5FF"; private val mainHandler = Handler(Looper.getMainLooper())
-    private var activePalette: ThemePalette? = null
+    private var activePalette: ThemePalette? = null; private var cachedBgDrawable: BitmapDrawable? = null; private var cachedBgTime = -1L
     private val clipboardHistory = mutableListOf<String>(); private val pinnedClips = mutableSetOf<String>()
     private var clipListener: ClipboardManager.OnPrimaryClipChangedListener? = null
     data class ThemePalette(val bgRoot: String, val bgKey: String, val bgKeyShadow: String, val bgKeyPressed: String, val bgAction: String, val bgActionPressed: String, val textPrimary: String, val accent: String, val accentText: String)
@@ -145,13 +145,16 @@ class CustomKeyboardService : InputMethodService() {
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting); refreshCache(); reloadSounds()
         (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)?.let { captureCurrentClip(it) }
-        if (::touchRoot.isInitialized) { overlayLayer.removeAllViews(); renderKeyboard() }
+        if (::touchRoot.isInitialized) { if (overlayLayer.childCount > 0) overlayLayer.removeAllViews(); renderKeyboard() }
     }
     override fun onWindowShown() {
         super.onWindowShown()
         activePalette?.let { p -> syncSystemNavigationBar(Color.parseColor(p.bgRoot), p.bgRoot != "#D1D5DB" && p.bgRoot != "#F9D5E5" && p.bgRoot != "#D8F3DC") }
     }
+    private var lastNavColor = 0
     private fun syncSystemNavigationBar(bgColor: Int, isDark: Boolean) {
+        if (bgColor == lastNavColor) return
+        lastNavColor = bgColor
         val win = window?.window ?: return
         win.navigationBarColor = bgColor
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) win.isNavigationBarContrastEnforced = false
@@ -180,17 +183,20 @@ class CustomKeyboardService : InputMethodService() {
     inner class MultiTouchRootLayout(context: Context) : LinearLayout(context) {
         private val activePointers = mutableMapOf<Int, KeyActionHandler>()
         override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
-            if (overlayLayer.childCount > 0 && ev.actionMasked == MotionEvent.ACTION_DOWN) {
-                val hitOverlay = findKeyAt(overlayLayer, ev.getX(0), ev.getY(0))
-                if (hitOverlay != null) {
-                    (hitOverlay.tag as? KeyActionHandler)?.onPointerDown(hitOverlay, ev.getRawX(0))
-                    return true
+            val act = ev.actionMasked
+            if (act == MotionEvent.ACTION_DOWN) {
+                if (overlayLayer.childCount > 0) {
+                    val hitOverlay = findKeyAt(overlayLayer, ev.getX(0), ev.getY(0))
+                    if (hitOverlay != null) {
+                        (hitOverlay.tag as? KeyActionHandler)?.onPointerDown(hitOverlay, ev.getRawX(0))
+                        return true
+                    }
+                    overlayLayer.removeAllViews()
                 }
+                if ((currentLayer == 3 || currentLayer == 4) && findKeyAt(this, ev.getX(0), ev.getY(0)) == null) return false
+                return true
             }
-            if ((currentLayer == 3 || currentLayer == 4) && ev.actionMasked == MotionEvent.ACTION_DOWN) {
-                if (findKeyAt(this, ev.getX(0), ev.getY(0)) == null) return false
-            }
-            return activePointers.isNotEmpty() || ev.actionMasked == MotionEvent.ACTION_DOWN
+            return activePointers.isNotEmpty()
         }
         override fun onTouchEvent(event: MotionEvent): Boolean {
             val action = event.actionMasked; val index = event.actionIndex; val pointerId = event.getPointerId(index)
@@ -285,12 +291,17 @@ class CustomKeyboardService : InputMethodService() {
         strip.addView(settingsBtn); touchRoot.addView(strip)
     }
     private fun renderKeyboard() {
-        touchRoot.removeAllViews(); overlayLayer.removeAllViews(); letterKeys.clear()
+        touchRoot.removeAllViews(); if (overlayLayer.childCount > 0) overlayLayer.removeAllViews(); letterKeys.clear()
         val (palette, isDark, keyAlpha) = getActivePalette(); activePalette = palette
         val bgFile = File(filesDir, "custom_bg.jpg")
         if (cachedThemeMode == 6 && bgFile.exists()) {
-            val bmp = BitmapFactory.decodeFile(bgFile.absolutePath)
-            if (bmp != null) touchRoot.background = BitmapDrawable(resources, bmp) else touchRoot.setBackgroundColor(Color.parseColor(palette.bgRoot))
+            val mod = bgFile.lastModified()
+            if (cachedBgDrawable == null || cachedBgTime != mod) {
+                val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
+                val bmp = BitmapFactory.decodeFile(bgFile.absolutePath, opts)
+                if (bmp != null) { cachedBgDrawable = BitmapDrawable(resources, bmp); cachedBgTime = mod }
+            }
+            if (cachedBgDrawable != null) touchRoot.background = cachedBgDrawable else touchRoot.setBackgroundColor(Color.parseColor(palette.bgRoot))
         } else touchRoot.setBackgroundColor(Color.parseColor(palette.bgRoot))
         syncSystemNavigationBar(Color.parseColor(palette.bgRoot), isDark)
         renderUtilityStrip(palette, keyAlpha)
@@ -304,7 +315,7 @@ class CustomKeyboardService : InputMethodService() {
         }
         val bottomRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(2), 0, 0) }
         bottomRow.addView(createInstantKey(if (currentLayer == 0) "?123" else "ABC", 1.35f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 14f, kHeight, keyAlpha, 1, onDown = {
-            overlayLayer.removeAllViews(); currentLayer = if (currentLayer == 0) 1 else 0; renderKeyboard()
+            if (overlayLayer.childCount > 0) overlayLayer.removeAllViews(); currentLayer = if (currentLayer == 0) 1 else 0; renderKeyboard()
         }))
         val fontLabels = listOf(
             "Aa",
@@ -324,22 +335,22 @@ class CustomKeyboardService : InputMethodService() {
         bottomRow.addView(fontBtn)
         val leftPunct = if (currentLayer == 2) "<" else ","
         bottomRow.addView(createInstantKey(leftPunct, 0.95f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 18f, kHeight, keyAlpha, 0, onDown = {
-            overlayLayer.removeAllViews(); currentInputConnection?.commitText(leftPunct, 1)
+            if (overlayLayer.childCount > 0) overlayLayer.removeAllViews(); currentInputConnection?.commitText(leftPunct, 1)
         }))
         bottomRow.addView(createGestureSpaceKey(palette, kHeight, keyAlpha))
         val rightPunct = if (currentLayer == 2) ">" else "."
         bottomRow.addView(createInstantKey(rightPunct, 0.95f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 18f, kHeight, keyAlpha, 0, onDown = {
-            overlayLayer.removeAllViews(); currentInputConnection?.commitText(rightPunct, 1)
+            if (overlayLayer.childCount > 0) overlayLayer.removeAllViews(); currentInputConnection?.commitText(rightPunct, 1)
         }))
         bottomRow.addView(createInstantKey("intro", 1.75f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 14f, kHeight, keyAlpha, 1, onDown = {
-            overlayLayer.removeAllViews(); sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
+            if (overlayLayer.childCount > 0) overlayLayer.removeAllViews(); sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
         }))
         touchRoot.addView(bottomRow)
     }
 
     private fun showFontMenuOverlay(anchor: View, labels: List<String>, palette: ThemePalette, isDark: Boolean) {
         if (overlayLayer.childCount > 0) {
-            overlayLayer.removeAllViews()
+            if (overlayLayer.childCount > 0) overlayLayer.removeAllViews()
             return
         }
         val box = LinearLayout(this).apply {
@@ -374,7 +385,7 @@ class CustomKeyboardService : InputMethodService() {
                         override fun onPointerDown(view: View, rawX: Float) {
                             playSound(1)
                             currentFontMode = idx
-                            overlayLayer.removeAllViews()
+                            if (overlayLayer.childCount > 0) overlayLayer.removeAllViews()
                             renderKeyboard()
                         }
                         override fun onPointerMove(rawX: Float) {}
@@ -401,7 +412,7 @@ class CustomKeyboardService : InputMethodService() {
         val stepPx = dp(11).toFloat(); var startX = 0f; var lastStepX = 0f; var movedCursor = false; var pickerShown = false
         val pickerTask = Runnable { if (!movedCursor) { pickerShown = true; try { (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker() } catch (_: Exception) {} } }
         tv.tag = object : KeyActionHandler {
-            override fun onPointerDown(view: View, rawX: Float) { overlayLayer.removeAllViews(); view.isPressed = true; startX = rawX; lastStepX = rawX; movedCursor = false; pickerShown = false; handler.postDelayed(pickerTask, 450) }
+            override fun onPointerDown(view: View, rawX: Float) { if (overlayLayer.childCount > 0) overlayLayer.removeAllViews(); view.isPressed = true; startX = rawX; lastStepX = rawX; movedCursor = false; pickerShown = false; handler.postDelayed(pickerTask, 450) }
             override fun onPointerMove(rawX: Float) {
                 if (!movedCursor && abs(rawX - startX) > stepPx * 1.3f) { movedCursor = true; handler.removeCallbacks(pickerTask); tv.text = "<  cursor  >" }
                 if (movedCursor) {
@@ -538,7 +549,7 @@ class CustomKeyboardService : InputMethodService() {
         }
         tvKey.tag = object : KeyActionHandler {
             override fun onPointerDown(view: View, rawX: Float) {
-                overlayLayer.removeAllViews(); popupActive = false; view.isPressed = true; playSound(0)
+                if (overlayLayer.childCount > 0) overlayLayer.removeAllViews(); popupActive = false; view.isPressed = true; playSound(0)
                 val styledCh = transformChar(if (isShift) baseCh.uppercaseChar() else baseCh)
                 currentInputConnection?.commitText(styledCh, 1); committedLen = styledCh.length
                 if (isShift) { isShift = false; updateShiftFast() }
@@ -564,13 +575,13 @@ class CustomKeyboardService : InputMethodService() {
             }
             override fun onPointerUp(cancelled: Boolean) {
                 tvKey.isPressed = false; handler.removeCallbacks(longPressTask)
-                if (popupActive) { if (!cancelled && styledOptions.isNotEmpty()) { currentInputConnection?.deleteSurroundingText(committedLen, 0); currentInputConnection?.commitText(styledOptions[selectedIdx], 1) }; overlayLayer.removeAllViews(); popupActive = false }
+                if (popupActive) { if (!cancelled && styledOptions.isNotEmpty()) { currentInputConnection?.deleteSurroundingText(committedLen, 0); currentInputConnection?.commitText(styledOptions[selectedIdx], 1) }; if (overlayLayer.childCount > 0) overlayLayer.removeAllViews(); popupActive = false }
             }
         }
         parent.addView(tvKey)
     }
     private fun showAlternativesOverlay(anchor: View, options: List<String>, palette: ThemePalette, isDark: Boolean): List<TextView> {
-        overlayLayer.removeAllViews()
+        if (overlayLayer.childCount > 0) overlayLayer.removeAllViews()
         val listViews = mutableListOf<TextView>()
         val strip = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(6), dp(5), dp(6), dp(5)); elevation = dp(8).toFloat(); background = GradientDrawable().apply { setColor(Color.parseColor(if (isDark) "#2C2C2E" else "#FFFFFF")); cornerRadius = dp(12).toFloat(); setStroke(dp(1), Color.parseColor(if (isDark) "#545458" else "#C7C7CC")) } }
         for (i in options.indices) {
@@ -590,7 +601,7 @@ class CustomKeyboardService : InputMethodService() {
         for (sym in r1) {
             val disp = transformChar(sym[0])
             row1.addView(createInstantKey(disp, 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 21f, kHeight, alphaPct, 0, onDown = {
-                overlayLayer.removeAllViews(); currentInputConnection?.commitText(transformChar(sym[0]), 1)
+                if (overlayLayer.childCount > 0) overlayLayer.removeAllViews(); currentInputConnection?.commitText(transformChar(sym[0]), 1)
             }))
         }
         touchRoot.addView(row1)
@@ -599,18 +610,18 @@ class CustomKeyboardService : InputMethodService() {
         val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         for (sym in r2) {
             row2.addView(createInstantKey(sym, 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 21f, kHeight, alphaPct, 0, onDown = {
-                overlayLayer.removeAllViews(); currentInputConnection?.commitText(sym, 1)
+                if (overlayLayer.childCount > 0) overlayLayer.removeAllViews(); currentInputConnection?.commitText(sym, 1)
             }))
         }
         touchRoot.addView(row2)
 
         val row3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         row3.addView(createInstantKey("=\\<", 1.4f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 14f, kHeight, alphaPct, 1, onDown = {
-            overlayLayer.removeAllViews(); currentLayer = 2; renderKeyboard()
+            if (overlayLayer.childCount > 0) overlayLayer.removeAllViews(); currentLayer = 2; renderKeyboard()
         }))
         for (sym in listOf("*","\"","'",":",";","!","?")) {
             row3.addView(createInstantKey(sym, 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 21f, kHeight, alphaPct, 0, onDown = {
-                overlayLayer.removeAllViews(); currentInputConnection?.commitText(sym, 1)
+                if (overlayLayer.childCount > 0) overlayLayer.removeAllViews(); currentInputConnection?.commitText(sym, 1)
             }))
         }
         row3.addView(createBackspaceKey(palette, kHeight, alphaPct))
@@ -622,7 +633,7 @@ class CustomKeyboardService : InputMethodService() {
         val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         for (sym in r1) {
             row1.addView(createInstantKey(sym, 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 20f, kHeight, alphaPct, 0, onDown = {
-                overlayLayer.removeAllViews(); currentInputConnection?.commitText(sym, 1)
+                if (overlayLayer.childCount > 0) overlayLayer.removeAllViews(); currentInputConnection?.commitText(sym, 1)
             }))
         }
         touchRoot.addView(row1)
@@ -631,18 +642,18 @@ class CustomKeyboardService : InputMethodService() {
         val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         for (sym in r2) {
             row2.addView(createInstantKey(sym, 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 20f, kHeight, alphaPct, 0, onDown = {
-                overlayLayer.removeAllViews(); currentInputConnection?.commitText(sym, 1)
+                if (overlayLayer.childCount > 0) overlayLayer.removeAllViews(); currentInputConnection?.commitText(sym, 1)
             }))
         }
         touchRoot.addView(row2)
 
         val row3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         row3.addView(createInstantKey("?123", 1.4f, palette.bgAction, palette.bgKeyShadow, palette.bgActionPressed, palette.textPrimary, 14f, kHeight, alphaPct, 1, onDown = {
-            overlayLayer.removeAllViews(); currentLayer = 1; renderKeyboard()
+            if (overlayLayer.childCount > 0) overlayLayer.removeAllViews(); currentLayer = 1; renderKeyboard()
         }))
         for (sym in listOf("%","\u00A9","\u00AE","\u2122","\u2713","[","]")) {
             row3.addView(createInstantKey(sym, 1f, palette.bgKey, palette.bgKeyShadow, palette.bgKeyPressed, palette.textPrimary, 20f, kHeight, alphaPct, 0, onDown = {
-                overlayLayer.removeAllViews(); currentInputConnection?.commitText(sym, 1)
+                if (overlayLayer.childCount > 0) overlayLayer.removeAllViews(); currentInputConnection?.commitText(sym, 1)
             }))
         }
         row3.addView(createBackspaceKey(palette, kHeight, alphaPct))
@@ -655,7 +666,7 @@ class CustomKeyboardService : InputMethodService() {
         val wordStepPx = dp(24).toFloat(); var startX = 0f; var lastWordX = 0f; var swipeDeleting = false
         val deleteLoop = object : Runnable { override fun run() { if (!swipeDeleting) { performDelete(); handler.postDelayed(this, 55) } } }
         tv.tag = object : KeyActionHandler {
-            override fun onPointerDown(view: View, rawX: Float) { overlayLayer.removeAllViews(); view.isPressed = true; startX = rawX; lastWordX = rawX; swipeDeleting = false; playSound(2); performDelete(); handler.postDelayed(deleteLoop, 320) }
+            override fun onPointerDown(view: View, rawX: Float) { if (overlayLayer.childCount > 0) overlayLayer.removeAllViews(); view.isPressed = true; startX = rawX; lastWordX = rawX; swipeDeleting = false; playSound(2); performDelete(); handler.postDelayed(deleteLoop, 320) }
             override fun onPointerMove(rawX: Float) {
                 if (!swipeDeleting && (startX - rawX) > wordStepPx) { swipeDeleting = true; handler.removeCallbacks(deleteLoop); lastWordX = rawX; performDeleteWord() }
                 else if (swipeDeleting && (lastWordX - rawX) >= wordStepPx) { lastWordX = rawX; playSound(2); performDeleteWord() }
