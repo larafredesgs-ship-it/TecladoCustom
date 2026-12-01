@@ -591,7 +591,7 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
                 val rowKeys = keys.filter { it.row == r }
                 val totalWeight = rowKeys.sumOf { it.weight.toDouble() }.toFloat()
                 if (totalWeight <= 0f) continue
-                val thisRowH = if (r == 0 && (currentLayer == 0 || currentLayer == 2)) rowHeightPx * 0.80f else rowHeightPx.toFloat()
+                val thisRowH = if (r == 0 && (currentLayer == 0 || currentLayer == 2)) rowHeightPx * 0.80f else rowHeightPx * 0.90f
                 var curX = 0f
                 val topY = curY
                 val botY = topY + thisRowH
