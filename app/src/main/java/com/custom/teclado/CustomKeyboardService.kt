@@ -112,7 +112,7 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         'j' to listOf("+"), 'k' to listOf("("), 'l' to listOf(")"), 'ñ' to listOf("/"),
         'z' to listOf("*"), 'x' to listOf("\""), 'c' to listOf("'", "ç", "ć", "č"),
         'v' to listOf(":"), 'b' to listOf(";"), 'n' to listOf("!", "¡", "ń"), 'm' to listOf("?", "¿"),
-        '.' to listOf("?", "!", "¿", "¡", "@", "-", "_", "/")
+        '.' to listOf(",", "?", "!", "¿", "¡", "@", "-", "_", "/")
     )
 
     private fun styledAlphabet(lowerStart: Int, upperStart: Int): Map<Char, String> {
