@@ -714,14 +714,40 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
 
     private enum class AiAction { PROOFREAD, PROFESSIONAL }
 
+    private fun estimateAiTokenCount(text: String): Int {
+        var estimate = 0
+        var currentWordLength = 0
+
+        fun addWordEstimate() {
+            if (currentWordLength > 0) {
+                estimate += (currentWordLength + 2) / 3
+                currentWordLength = 0
+            }
+        }
+
+        for (character in text) {
+            when {
+                character.isLetterOrDigit() -> currentWordLength++
+                character.isWhitespace() -> addWordEstimate()
+                else -> {
+                    addWordEstimate()
+                    estimate++
+                }
+            }
+        }
+        addWordEstimate()
+        return estimate
+    }
+
     private fun runAiTransform(text: String, action: AiAction) {
         if (aiBusy) return
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
             showAiNotice("La IA en el dispositivo requiere Android 8 o posterior.")
             return
         }
-        if (text.length > 800) {
-            showAiNotice("Selecciona un texto más corto para procesarlo.")
+        // The GenAI proofreading and rewriting APIs accept fewer than 256 tokens.
+        if (estimateAiTokenCount(text) > 220) {
+            showAiNotice("El texto es demasiado largo para la IA local. Selecciona un fragmento más corto.")
             return
         }
         if (currentInputConnection?.getSelectedText(0)?.toString() != text) {
@@ -947,6 +973,13 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         if (!isAiOperationActive(requestId)) return
         finishAiOperation(requestId)
         val detail = error.localizedMessage?.takeIf { it.isNotBlank() }
+        if (detail?.contains("INFERENCE_ERROR", ignoreCase = true) == true) {
+            showAiNotice(
+                "AICore no pudo procesar la solicitud. Prueba con un texto más corto y verifica que AICore esté actualizado. Detalle: $detail",
+                preserveOperation = true
+            )
+            return
+        }
         showAiNotice(
             if (detail == null) "No se pudo procesar el texto con la IA local."
             else "No se pudo procesar el texto: $detail"
