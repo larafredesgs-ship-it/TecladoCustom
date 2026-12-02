@@ -320,6 +320,9 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
             9 -> Triple(ThemePalette("#24120B", "#3D1F14", "#140905", "#592E1E", "#2E170F", "#472417", "#FFF3E0", "#FF7043", "#24120B"), true, 100)
             10 -> Triple(ThemePalette("#141416", "#232329", "#09090A", "#35353D", "#1B1B20", "#292930", "#F5F5F7", "#FF1744", "#FFFFFF"), true, 100)
             11 -> Triple(ThemePalette("#D8F3DC", "#FFFFFF", "#95D5B2", "#E8F8EC", "#B7E4C7", "#95D5B2", "#1B4332", "#2D6A4F", "#FFFFFF"), false, 100)
+            12 -> Triple(ThemePalette("#990B0F19", "#263248", "#6605080F", "#384764", "#1F293D", "#33415C", "#F8FAFC", "#38BDF8", "#0F172A"), true, 62)
+            13 -> Triple(ThemePalette("#A618233C", "#2A3958", "#660D1322", "#3D507A", "#222E4A", "#36466E", "#F1F5F9", "#818CF8", "#FFFFFF"), true, 65)
+            14 -> Triple(ThemePalette("#CBD5E1", "#F8FAFC", "#64748B", "#E2E8F0", "#94A3B8", "#64748B", "#0F172A", "#2563EB", "#FFFFFF"), false, 100)
             12 -> Triple(ThemePalette("#12110E", "#24211B", "#080705", "#383329", "#1B1814", "#2B2720", "#FFF8E7", "#FFD54F", "#12110E"), true, 100)
             13 -> Triple(ThemePalette(cachedCustomBg, cachedCustomKey, "#000000", cachedCustomKey, cachedCustomKey, cachedCustomAccent, "#FFFFFF", cachedCustomAccent, "#000000"), true, 100)
             else -> Triple(if (systemDark) iosDark else iosLight, systemDark, 100)
@@ -366,7 +369,15 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
                 val bmp = BitmapFactory.decodeFile(bgFile.absolutePath, opts)
                 if (bmp != null) { cachedBgDrawable = BitmapDrawable(resources, bmp); cachedBgTime = mod }
             }
-            if (cachedBgDrawable != null) rootContainer.background = cachedBgDrawable else rootContainer.setBackgroundColor(Color.parseColor(palette.bgRoot))
+            if (cachedBgDrawable != null) rootContainer.background = cachedBgDrawable else if (cachedThemeMode == 12 || cachedThemeMode == 13) {
+            val colors = if (cachedThemeMode == 12) intArrayOf(Color.parseColor("#8C090D16"), Color.parseColor("#B8131B2E"))
+                         else intArrayOf(Color.parseColor("#99141E30"), Color.parseColor("#B32B1E4A"))
+            rootContainer.background = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, colors
+            )
+        } else {
+            rootContainer.setBackgroundColor(Color.parseColor(palette.bgRoot))
+        }
         } else {
             rootContainer.setBackgroundColor(Color.parseColor(palette.bgRoot))
         }

@@ -58,6 +58,9 @@ class SettingsActivity : Activity() {
         themeCard.addView(sectionTitle("2. Color y Estilo del Teclado"))
 
         val themes = listOf(
+            12 to "Transparente Difuminado (Cristal Legible)",
+            13 to "Semitransparente Gradiente",
+            14 to "Cobalto & Plata (Combinado)",
             0 to "Automatico (Segun Sistema)",
             1 to "iOS Claro Clasico",
             2 to "iOS Oscuro Clasico",
