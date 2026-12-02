@@ -208,6 +208,50 @@ class SettingsActivity : Activity() {
             val i = Intent(Intent.ACTION_GET_CONTENT).apply { type = "audio/*" }
             startActivityForResult(i, PICK_AUDIO)
         })
+
+        val vibSwitch = android.widget.Switch(this).apply {
+            text = "Vibración al pulsar teclas"
+            textSize = 15f
+            isChecked = prefs.getBoolean("vibrate_enabled", true)
+            setPadding(0, dp(14), 0, dp(6))
+            setOnCheckedChangeListener { _, checked ->
+                prefs.edit().putBoolean("vibrate_enabled", checked).apply()
+            }
+        }
+        shapeCard.addView(vibSwitch)
+
+        val currentVibMs = prefs.getInt("vibrate_duration", 18).coerceIn(5, 60)
+        val vibLabel = TextView(this).apply {
+            text = "Intensidad de vibración: ${currentVibMs} ms"
+            textSize = 14f
+            setPadding(0, dp(4), 0, dp(4))
+        }
+        shapeCard.addView(vibLabel)
+
+        val vibSeek = SeekBar(this).apply {
+            max = 55
+            progress = currentVibMs - 5
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                    val ms = p + 5
+                    vibLabel.text = "Intensidad de vibración: ${ms} ms"
+                    prefs.edit().putInt("vibrate_duration", ms).apply()
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) {
+                    val ms = (sb?.progress ?: 13) + 5
+                    val vib = getSystemService(Context.VIBRATOR_SERVICE) as? android.os.Vibrator
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                        val amp = ((ms / 60.0) * 255).toInt().coerceIn(30, 255)
+                        vib?.vibrate(android.os.VibrationEffect.createOneShot(ms.toLong(), amp))
+                    } else {
+                        @Suppress("DEPRECATION")
+                        vib?.vibrate(ms.toLong())
+                    }
+                }
+            })
+        }
+        shapeCard.addView(vibSeek)
         root.addView(shapeCard)
 
         val testInput = EditText(this).apply {
