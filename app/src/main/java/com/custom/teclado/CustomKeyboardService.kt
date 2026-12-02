@@ -52,6 +52,7 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
     private lateinit var frameWrapper: FrameLayout
     private lateinit var rootContainer: LinearLayout
     private lateinit var stripRow: LinearLayout
+    private lateinit var predictionRow: LinearLayout
     private lateinit var canvasView: KeyboardCanvasView
     private lateinit var panelContainer: FrameLayout
     private lateinit var overlayLayer: FrameLayout
@@ -286,11 +287,18 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
             orientation = LinearLayout.HORIZONTAL
             setPadding(dp(2), 0, dp(2), dp(4))
         }
+        predictionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            setPadding(dp(2), 0, dp(2), dp(4))
+        }
         canvasView = KeyboardCanvasView(this)
         panelContainer = FrameLayout(this).apply { visibility = View.GONE }
         overlayLayer = FrameLayout(this).apply { isClickable = false; isFocusable = false }
 
         rootContainer.addView(stripRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        rootContainer.addView(predictionRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(38)))
         rootContainer.addView(canvasView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         rootContainer.addView(panelContainer, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
@@ -405,6 +413,87 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
             panelContainer.visibility = View.GONE
             canvasView.visibility = View.VISIBLE
             canvasView.configure(palette, isDark, keyAlpha, getKeyHeightDp())
+        }
+        updatePredictionBar()
+    }
+
+    override fun onUpdateSelection(
+        oldSelStart: Int,
+        oldSelEnd: Int,
+        newSelStart: Int,
+        newSelEnd: Int,
+        candidatesStart: Int,
+        candidatesEnd: Int
+    ) {
+        super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        updatePredictionBar()
+    }
+
+    private fun updatePredictionBar() {
+        if (!::predictionRow.isInitialized) return
+        predictionRow.removeAllViews()
+        val visible = prefPredictiveEnabled && currentLayer in 0..2
+        predictionRow.visibility = View.GONE
+        if (!visible) return
+
+        val before = currentInputConnection?.getTextBeforeCursor(64, 0)?.toString().orEmpty()
+        val rawWord = before.takeLastWhile { it.isLetter() }
+        if (rawWord.length < 2) return
+
+        val word = rawWord.lowercase()
+        val suggestions = LinkedHashSet<String>()
+        val correction = quickTyposMap[word]
+            ?: autoAccentMap[word]
+            ?: systemSpellCache[word]
+        if (correction != null && !correction.equals(word, ignoreCase = true)) {
+            suggestions.add(correction)
+        }
+
+        ensureDictionaryLoaded()
+        for (candidate in dictWordsList) {
+            if (candidate.startsWith(word) && !candidate.equals(word, ignoreCase = true)) {
+                suggestions.add(candidate)
+                if (suggestions.size >= 3) break
+            }
+        }
+        if (suggestions.isEmpty()) return
+
+        predictionRow.visibility = View.VISIBLE
+        val palette = activePalette ?: getActivePalette().first
+        for (suggestion in suggestions.take(3)) {
+            val label = when {
+                rawWord.all { it.isUpperCase() } -> suggestion.uppercase()
+                rawWord.first().isUpperCase() -> suggestion.replaceFirstChar { it.uppercase() }
+                else -> suggestion
+            }
+            val suggestionView = TextView(this).apply {
+                text = label
+                textSize = 15f
+                gravity = Gravity.CENTER
+                setTextColor(Color.parseColor(palette.accent))
+                isSingleLine = true
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+                    .apply { setMargins(dp(2), 0, dp(2), 0) }
+                setOnClickListener {
+                    val input = currentInputConnection ?: return@setOnClickListener
+                    val currentBefore = input.getTextBeforeCursor(64, 0)?.toString().orEmpty()
+                    val currentWord = currentBefore.takeLastWhile { it.isLetter() }
+                    if (currentWord.isNotEmpty()) {
+                        val replacement = when {
+                            currentWord.all { it.isUpperCase() } -> suggestion.uppercase()
+                            currentWord.first().isUpperCase() -> suggestion.replaceFirstChar { it.uppercase() }
+                            else -> suggestion
+                        }
+                        input.deleteSurroundingText(currentWord.length, 0)
+                        input.commitText("$replacement ", 1)
+                        lastAutoCorrectedFrom = null
+                        lastAutoCorrectedTo = null
+                        updatePredictionBar()
+                    }
+                }
+            }
+            predictionRow.addView(suggestionView)
         }
     }
 
@@ -830,14 +919,15 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
                 }
                 "back" -> {
                     val icCheck = currentInputConnection
-                    val prevTxt = icCheck?.getTextBeforeCursor(28, 0)?.toString()
                     val toRev = lastAutoCorrectedTo
                     val fromRev = lastAutoCorrectedFrom
-                    if (prevTxt != null && toRev != null && fromRev != null && prevTxt.endsWith(toRev)) {
-                        icCheck.deleteSurroundingText(toRev.length, 0)
-                        icCheck.commitText(fromRev, 1)
-                        lastAutoCorrectedTo = null
-                        lastAutoCorrectedFrom = null
+                    val textBefore = if (toRev != null) {
+                        icCheck?.getTextBeforeCursor(toRev.length + 8, 0)?.toString()
+                    } else null
+                    if (toRev != null && fromRev != null &&
+                        textBefore?.trimEnd(' ')?.endsWith(toRev) == true
+                    ) {
+                        performDelete()
                         return
                     }
                     lastAutoCorrectedTo = null
