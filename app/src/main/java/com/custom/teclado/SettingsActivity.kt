@@ -57,6 +57,12 @@ class SettingsActivity : Activity() {
 
         val themeCard = createCard()
         themeCard.addView(sectionTitle("2. Color y Estilo del Teclado"))
+        themeCard.addView(TextView(this).apply {
+            text = "El desenfoque del fondo funciona en Android 12 o superior. En versiones anteriores se mantiene la transparencia; el borde neon permanece nitido."
+            textSize = 13f
+            setTextColor(Color.parseColor("#3A3A3C"))
+            setPadding(0, 0, 0, dp(8))
+        })
 
         val themes = listOf(
             12 to "Transparente Difuminado (Cristal Legible)",

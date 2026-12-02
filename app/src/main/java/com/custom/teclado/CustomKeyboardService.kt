@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.*
 import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.inputmethodservice.InputMethodService
 import android.media.AudioAttributes
@@ -232,6 +233,7 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         super.onWindowShown()
         refreshCache()
         reloadSounds()
+        updateKeyboardWindowEffect()
         if (::canvasView.isInitialized) {
             renderKeyboard()
         }
@@ -367,10 +369,29 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
 
     private fun getKeyHeightDp(): Int = when (cachedHeightMode) { 0 -> 41; 2 -> 53; else -> 46 }
 
+    private fun updateKeyboardWindowEffect() {
+        val imeWindow = window?.window ?: return
+        val blurEnabled = cachedThemeMode == 12 || cachedThemeMode == 13
+        imeWindow.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val params = imeWindow.attributes
+            if (blurEnabled) {
+                params.flags = params.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+                params.blurBehindRadius = dp(if (cachedThemeMode == 12) 28 else 18)
+            } else {
+                params.flags = params.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
+                params.blurBehindRadius = 0
+            }
+            imeWindow.attributes = params
+        }
+    }
+
     private fun renderKeyboard() {
         clearOverlay()
         val (palette, isDark, keyAlpha) = getActivePalette()
         activePalette = palette
+        updateKeyboardWindowEffect()
 
         val bgFile = File(filesDir, "custom_bg.jpg")
         if (cachedThemeMode == 6 && bgFile.exists()) {
