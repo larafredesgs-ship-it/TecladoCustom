@@ -1,6 +1,5 @@
 package com.custom.teclado
 
-import android.app.AlertDialog
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -85,7 +84,13 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
     private var aiBusy = false
     private var aiFuture: ListenableFuture<*>? = null
     private var aiClientCleanup: (() -> Unit)? = null
-    private var aiDialog: AlertDialog? = null
+    private var aiSelectedAction: AiAction? = null
+    private var aiMenuOpen = false
+    private var aiAwaitingDownloadConfirmation = false
+    private var aiOriginalText: String? = null
+    private var aiSuggestion: String? = null
+    private var aiSuggestionTitle: String? = null
+    private var aiStatusText: String? = null
 
     private var prefSoundEnabled = true
     private var prefSoundVol = 0.85f
@@ -297,8 +302,6 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
 
     override fun onFinishInputView(finishingInput: Boolean) {
         cancelAiOperation()
-        aiDialog?.dismiss()
-        aiDialog = null
         mainHandler.removeCallbacksAndMessages(null)
         clearOverlay()
         currentLayer = 0
@@ -343,7 +346,7 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         overlayLayer = FrameLayout(this).apply { isClickable = false; isFocusable = false }
 
         rootContainer.addView(stripRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        rootContainer.addView(predictionRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(38)))
+        rootContainer.addView(predictionRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         rootContainer.addView(canvasView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         rootContainer.addView(panelContainer, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
@@ -488,10 +491,21 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         if (!::predictionRow.isInitialized) return
         predictionRow.removeAllViews()
         val selectedText = getAiSelectedText()
+        val aiPanelVisible = currentLayer in 0..2 && (
+            aiMenuOpen || aiBusy || aiAwaitingDownloadConfirmation ||
+                aiSuggestion != null || aiStatusText != null
+            )
+        if (aiPanelVisible) {
+            predictionRow.visibility = View.VISIBLE
+            renderAiPanel(selectedText)
+            return
+        }
+
         val canShowAiAction = selectedText != null && currentLayer in 0..2
         val visible = currentLayer in 0..2 && (prefPredictiveEnabled || canShowAiAction)
         predictionRow.visibility = if (visible) View.VISIBLE else View.GONE
         if (!visible) return
+        predictionRow.orientation = LinearLayout.HORIZONTAL
 
         if (canShowAiAction) {
             val palette = activePalette ?: getActivePalette().first
@@ -503,9 +517,13 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
                 isSingleLine = true
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.MATCH_PARENT
+                    dp(38)
                 )
-                setOnClickListener { showAiActions(selectedText) }
+                setOnClickListener {
+                    aiOriginalText = selectedText
+                    aiMenuOpen = true
+                    updatePredictionBar()
+                }
             })
             return
         }
@@ -557,7 +575,7 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
                 setTextColor(Color.parseColor(palette.accent))
                 isSingleLine = true
                 ellipsize = android.text.TextUtils.TruncateAt.END
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+                layoutParams = LinearLayout.LayoutParams(0, dp(38), 1f)
                     .apply { setMargins(dp(2), 0, dp(2), 0) }
                 setOnClickListener {
                     val input = currentInputConnection ?: return@setOnClickListener
@@ -582,6 +600,102 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         }
     }
 
+    private fun renderAiPanel(selectedText: String?) {
+        predictionRow.orientation = LinearLayout.VERTICAL
+        val palette = activePalette ?: getActivePalette().first
+        val message = when {
+            aiAwaitingDownloadConfirmation ->
+                "Se descargará el modelo (puede requerir internet). El texto no se envía. ¿Descargar?"
+            aiBusy -> aiStatusText ?: "Procesando texto en el dispositivo…"
+            aiSuggestion != null -> aiSuggestionTitle ?: "Propuesta de IA"
+            aiStatusText != null -> aiStatusText
+            aiMenuOpen -> "¿Qué quieres hacer con el texto seleccionado?"
+            else -> "IA · texto seleccionado"
+        }
+        predictionRow.addView(TextView(this).apply {
+            text = message
+            textSize = 13f
+            gravity = Gravity.CENTER_VERTICAL
+            setTextColor(Color.parseColor(palette.textPrimary))
+            maxLines = 2
+            setPadding(dp(6), dp(3), dp(6), dp(3))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        })
+
+        aiSuggestion?.let { suggestion ->
+            val suggestionView = TextView(this).apply {
+                text = suggestion
+                textSize = 14f
+                gravity = Gravity.CENTER_VERTICAL
+                setTextColor(Color.parseColor(palette.accent))
+                maxLines = 3
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setPadding(dp(6), dp(4), dp(6), dp(4))
+            }
+            predictionRow.addView(suggestionView)
+        }
+
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        when {
+            aiAwaitingDownloadConfirmation -> {
+                actions.addView(makeAiActionButton("Descargar") {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startAiModelDownload()
+                    else showAiNotice("La IA en el dispositivo requiere Android 8 o posterior.")
+                })
+                actions.addView(makeAiActionButton("Ahora no") { cancelAiOperation() })
+            }
+            aiBusy -> actions.addView(makeAiActionButton("Cancelar") { cancelAiOperation() })
+            aiSuggestion != null -> {
+                actions.addView(makeAiActionButton("Reemplazar") { applyAiSuggestion() })
+                actions.addView(makeAiActionButton("Cancelar") { cancelAiOperation() })
+            }
+            aiStatusText != null -> actions.addView(makeAiActionButton("Cerrar") { cancelAiOperation() })
+            aiMenuOpen -> {
+                actions.addView(makeAiActionButton("Corregir") {
+                    aiMenuOpen = false
+                    val text = aiOriginalText ?: selectedText
+                    if (text.isNullOrBlank()) {
+                        showAiNotice("Vuelve a seleccionar el texto para usar la IA.")
+                    } else {
+                        runAiTransform(text, AiAction.PROOFREAD)
+                    }
+                })
+                actions.addView(makeAiActionButton("Hacer formal") {
+                    aiMenuOpen = false
+                    val text = aiOriginalText ?: selectedText
+                    if (text.isNullOrBlank()) {
+                        showAiNotice("Vuelve a seleccionar el texto para usar la IA.")
+                    } else {
+                        runAiTransform(text, AiAction.PROFESSIONAL)
+                    }
+                })
+                actions.addView(makeAiActionButton("Cerrar") { cancelAiOperation() })
+            }
+        }
+        if (actions.childCount > 0) predictionRow.addView(actions)
+    }
+
+    private fun makeAiActionButton(label: String, onClick: () -> Unit): TextView {
+        val palette = activePalette ?: getActivePalette().first
+        return TextView(this).apply {
+            text = label
+            textSize = 13f
+            gravity = Gravity.CENTER
+            isClickable = true
+            isFocusable = true
+            setTextColor(Color.parseColor(palette.accent))
+            setPadding(dp(8), dp(7), dp(8), dp(7))
+            layoutParams = LinearLayout.LayoutParams(0, dp(36), 1f)
+            setOnClickListener { onClick() }
+        }
+    }
+
     private fun getAiSelectedText(): String? {
         val inputType = currentInputEditorInfo?.inputType ?: 0
         val inputClass = inputType and InputType.TYPE_MASK_CLASS
@@ -596,25 +710,6 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
                     variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD)
         if (isPasswordField) return null
         return currentInputConnection?.getSelectedText(0)?.toString()?.takeIf { it.isNotBlank() }
-    }
-
-    private fun showAiActions(selectedText: String) {
-        val dialog = AlertDialog.Builder(this)
-            .setTitle("IA local · texto seleccionado")
-            .setItems(arrayOf("Corregir ortografía", "Hacer más formal")) { _, choice ->
-                aiDialog = null
-                runAiTransform(
-                    selectedText,
-                    if (choice == 0) AiAction.PROOFREAD else AiAction.PROFESSIONAL
-                )
-            }
-            .setNegativeButton("Cancelar", null)
-            .create()
-        aiDialog = dialog
-        dialog.setOnDismissListener {
-            if (aiDialog === dialog) aiDialog = null
-        }
-        dialog.show()
     }
 
     private enum class AiAction { PROOFREAD, PROFESSIONAL }
@@ -636,7 +731,13 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
 
         val requestId = ++aiRequestId
         aiBusy = true
-        showAiProgressDialog()
+        aiOriginalText = text
+        aiSelectedAction = action
+        aiStatusText = "Preparando el modelo local…"
+        aiSuggestion = null
+        aiSuggestionTitle = null
+        aiAwaitingDownloadConfirmation = false
+        updatePredictionBar()
         when (action) {
             AiAction.PROOFREAD -> runProofreading(text, requestId)
             AiAction.PROFESSIONAL -> runProfessionalRewrite(text, requestId)
@@ -651,13 +752,14 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
                 .setLanguage(ProofreaderOptions.Language.SPANISH)
                 .build()
             val proofreader = Proofreading.getClient(options)
+            aiClientCleanup?.invoke()
             aiClientCleanup = { proofreader.close() }
             prepareAiFeature(
                 requestId,
                 proofreader.checkFeatureStatus(),
-                { proofreader.downloadFeature(createAiDownloadCallback(requestId)) }
             ) {
-                aiDialog?.setMessage("Corrigiendo el texto en el dispositivo…")
+                aiStatusText = "Corrigiendo el texto en el dispositivo…"
+                updatePredictionBar()
                 observeAiFuture(requestId, proofreader.runInference(ProofreadingRequest.builder(text).build())) { result ->
                     val suggestion = result.results.firstOrNull()?.text
                     if (suggestion.isNullOrBlank()) {
@@ -680,13 +782,14 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
                 .setLanguage(RewriterOptions.Language.SPANISH)
                 .build()
             val rewriter = Rewriting.getClient(options)
+            aiClientCleanup?.invoke()
             aiClientCleanup = { rewriter.close() }
             prepareAiFeature(
                 requestId,
                 rewriter.checkFeatureStatus(),
-                { rewriter.downloadFeature(createAiDownloadCallback(requestId)) }
             ) {
-                aiDialog?.setMessage("Reescribiendo el texto en el dispositivo…")
+                aiStatusText = "Reescribiendo el texto en el dispositivo…"
+                updatePredictionBar()
                 observeAiFuture(requestId, rewriter.runInference(RewritingRequest.builder(text).build())) { result ->
                     val suggestion = result.results.firstOrNull()?.text
                     if (suggestion.isNullOrBlank()) {
@@ -705,46 +808,22 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
     private fun prepareAiFeature(
         requestId: Long,
         statusFuture: ListenableFuture<Int>,
-        downloadFeature: () -> ListenableFuture<*>,
         runInference: () -> Unit
     ) {
         observeAiFuture(requestId, statusFuture) { status ->
             when (status) {
                 FeatureStatus.AVAILABLE, FeatureStatus.DOWNLOADING -> runInference()
-                FeatureStatus.DOWNLOADABLE ->
-                    confirmAiModelDownload(requestId, downloadFeature, runInference)
+                FeatureStatus.DOWNLOADABLE -> {
+                    aiAwaitingDownloadConfirmation = true
+                    aiStatusText = null
+                    updatePredictionBar()
+                }
                 else -> failAiOperation(
                     requestId,
                     "La IA en español no está disponible en este dispositivo."
                 )
             }
         }
-    }
-
-    private fun confirmAiModelDownload(
-        requestId: Long,
-        downloadFeature: () -> ListenableFuture<*>,
-        runInference: () -> Unit
-    ) {
-        aiDialog?.dismiss()
-        val dialog = AlertDialog.Builder(this)
-            .setTitle("Descargar modelo de IA")
-            .setMessage("Se descargará el modelo necesario y puede requerirse conexión a internet. El texto seleccionado se procesa en el dispositivo y no se envía al servicio de IA.")
-            .setNegativeButton("Ahora no") { _, _ -> cancelAiOperation() }
-            .setPositiveButton("Descargar") { _, _ ->
-                aiDialog = null
-                showAiProgressDialog()
-                aiDialog?.setMessage("Descargando el modelo local…")
-                try {
-                    observeAiFuture(requestId, downloadFeature()) { runInference() }
-                } catch (error: RuntimeException) {
-                    failAiOperation(requestId, error)
-                }
-            }
-            .create()
-        aiDialog = dialog
-        dialog.setOnCancelListener { cancelAiOperation() }
-        dialog.show()
     }
 
     @RequiresApi(Build.VERSION_CODES.O)
@@ -788,16 +867,58 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         }, aiExecutor)
     }
 
-    private fun showAiProgressDialog() {
-        val dialog = AlertDialog.Builder(this)
-            .setTitle("IA en el dispositivo")
-            .setMessage("Preparando el modelo local…")
-            .setNegativeButton("Cancelar") { _, _ -> cancelAiOperation() }
-            .create()
-        aiDialog = dialog
-        dialog.setOnCancelListener { cancelAiOperation() }
-        dialog.setCanceledOnTouchOutside(false)
-        dialog.show()
+    @RequiresApi(Build.VERSION_CODES.O)
+    private fun startAiModelDownload() {
+        val requestId = aiRequestId
+        if (!isAiOperationActive(requestId) || !aiAwaitingDownloadConfirmation) return
+        aiAwaitingDownloadConfirmation = false
+        aiStatusText = "Descargando modelo local…"
+        updatePredictionBar()
+        try {
+            if (aiOriginalText == null) {
+                failAiOperation(requestId, "Vuelve a seleccionar el texto para usar la IA.")
+                return
+            }
+            val action = aiSelectedAction ?: run {
+                failAiOperation(requestId, "No se pudo identificar la acción de IA.")
+                return
+            }
+            val download = when (action) {
+                AiAction.PROOFREAD -> {
+                    val client = Proofreading.getClient(
+                        ProofreaderOptions.builder(this)
+                            .setInputType(ProofreaderOptions.InputType.KEYBOARD)
+                            .setLanguage(ProofreaderOptions.Language.SPANISH)
+                            .build()
+                    )
+                    aiClientCleanup?.invoke()
+                    aiClientCleanup = { client.close() }
+                    client.downloadFeature(createAiDownloadCallback(requestId))
+                }
+                AiAction.PROFESSIONAL -> {
+                    val client = Rewriting.getClient(
+                        RewriterOptions.builder(this)
+                            .setOutputType(RewriterOptions.OutputType.PROFESSIONAL)
+                            .setLanguage(RewriterOptions.Language.SPANISH)
+                            .build()
+                    )
+                    aiClientCleanup?.invoke()
+                    aiClientCleanup = { client.close() }
+                    client.downloadFeature(createAiDownloadCallback(requestId))
+                }
+            }
+            observeAiFuture(requestId, download) {
+                aiStatusText = "Modelo listo. Procesando texto…"
+                updatePredictionBar()
+                val original = aiOriginalText ?: return@observeAiFuture
+                when (action) {
+                    AiAction.PROOFREAD -> runProofreading(original, requestId)
+                    AiAction.PROFESSIONAL -> runProfessionalRewrite(original, requestId)
+                }
+            }
+        } catch (error: RuntimeException) {
+            failAiOperation(requestId, error)
+        }
     }
 
     private fun isAiOperationActive(requestId: Long): Boolean =
@@ -815,27 +936,11 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
             showAiNotice("La selección cambió; no se reemplazó ningún texto.")
             return
         }
-        val dialog = AlertDialog.Builder(this)
-            .setTitle(title)
-            .setMessage(suggestion)
-            .setPositiveButton("Reemplazar selección") { _, _ ->
-                val input = currentInputConnection
-                if (input?.getSelectedText(0)?.toString() == originalText) {
-                    input.commitText(suggestion, 1)
-                    lastAutoCorrectedFrom = null
-                    lastAutoCorrectedTo = null
-                    updatePredictionBar()
-                } else {
-                    showAiNotice("La selección cambió; no se reemplazó ningún texto.")
-                }
-            }
-            .setNegativeButton("Cancelar", null)
-            .create()
-        aiDialog = dialog
-        dialog.setOnDismissListener {
-            if (aiDialog === dialog) aiDialog = null
-        }
-        dialog.show()
+        aiOriginalText = originalText
+        aiSuggestion = suggestion
+        aiSuggestionTitle = title
+        aiStatusText = null
+        updatePredictionBar()
     }
 
     private fun failAiOperation(requestId: Long, error: Throwable) {
@@ -845,13 +950,14 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         showAiNotice(
             if (detail == null) "No se pudo procesar el texto con la IA local."
             else "No se pudo procesar el texto: $detail"
+            , preserveOperation = true
         )
     }
 
     private fun failAiOperation(requestId: Long, message: String) {
         if (!isAiOperationActive(requestId)) return
         finishAiOperation(requestId)
-        showAiNotice(message)
+        showAiNotice(message, preserveOperation = true)
     }
 
     private fun finishAiOperation(requestId: Long) {
@@ -861,32 +967,52 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         aiFuture = null
         aiClientCleanup?.invoke()
         aiClientCleanup = null
-        aiDialog?.dismiss()
-        aiDialog = null
     }
 
     private fun cancelAiOperation() {
-        if (!aiBusy) return
         aiRequestId++
         aiBusy = false
+        aiAwaitingDownloadConfirmation = false
+        aiMenuOpen = false
+        aiOriginalText = null
+        aiSelectedAction = null
+        aiSuggestion = null
+        aiSuggestionTitle = null
+        aiStatusText = null
         aiFuture?.cancel(true)
         aiFuture = null
         aiClientCleanup?.invoke()
         aiClientCleanup = null
-        aiDialog?.dismiss()
-        aiDialog = null
+        updatePredictionBar()
     }
 
-    private fun showAiNotice(message: String) {
-        val dialog = AlertDialog.Builder(this)
-            .setMessage(message)
-            .setPositiveButton("Aceptar", null)
-            .create()
-        aiDialog = dialog
-        dialog.setOnDismissListener {
-            if (aiDialog === dialog) aiDialog = null
+    private fun showAiNotice(message: String, preserveOperation: Boolean = false) {
+        if (!preserveOperation) {
+            aiRequestId++
+            aiOriginalText = null
+            aiSelectedAction = null
         }
-        dialog.show()
+        aiBusy = false
+        aiAwaitingDownloadConfirmation = false
+        aiMenuOpen = false
+        aiSuggestion = null
+        aiSuggestionTitle = null
+        aiStatusText = message
+        updatePredictionBar()
+    }
+
+    private fun applyAiSuggestion() {
+        val original = aiOriginalText ?: return
+        val suggestion = aiSuggestion ?: return
+        val input = currentInputConnection
+        if (input?.getSelectedText(0)?.toString() != original) {
+            showAiNotice("La selección cambió; no se reemplazó ningún texto.")
+            return
+        }
+        input.commitText(suggestion, 1)
+        lastAutoCorrectedFrom = null
+        lastAutoCorrectedTo = null
+        cancelAiOperation()
     }
 
     private fun renderUtilityStrip(palette: ThemePalette, alphaPct: Int) {
@@ -2186,8 +2312,6 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
 
     override fun onDestroy() {
         cancelAiOperation()
-        aiDialog?.dismiss()
-        aiDialog = null
         try { spellCheckerSession?.close(); spellCheckerSession = null } catch (_: Exception) {}
         clipListener?.let {
             try { (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)?.removePrimaryClipChangedListener(it) } catch (_: Exception) {}
