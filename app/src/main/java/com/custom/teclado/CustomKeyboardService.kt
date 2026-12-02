@@ -715,7 +715,19 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
 
         private fun layoutKeys(totalW: Int) {
             if (totalW <= 0 || rowHeightPx <= 0) return
-            var curY = 0f
+            val occupiedHeight = (0..4).sumOf { row ->
+                if (keys.none { it.row == row }) 0.0
+                else (if (row == 0 && (currentLayer == 0 || currentLayer == 2)) {
+                    rowHeightPx * 0.80f
+                } else {
+                    rowHeightPx * 0.90f
+                }).toDouble()
+            }.toFloat()
+            var curY = if (currentLayer == 0 && !prefNumberRowEnabled) {
+                (height - occupiedHeight).coerceAtLeast(0f)
+            } else {
+                0f
+            }
             for (r in 0..4) {
                 val rowKeys = keys.filter { it.row == r }
                 val totalWeight = rowKeys.sumOf { it.weight.toDouble() }.toFloat()
