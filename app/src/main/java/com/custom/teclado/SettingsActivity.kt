@@ -22,6 +22,7 @@ class SettingsActivity : Activity() {
 
     private val PICK_IMAGE = 101
     private val PICK_AUDIO = 102
+    private lateinit var themeRadioGroup: RadioGroup
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -68,16 +69,16 @@ class SettingsActivity : Activity() {
             8 to "Verde Esmeralda Oscuro",
             9 to "Naranja Atardecer",
             10 to "Grafito & Rojo Carmesi",
-            12 to "Dorado & Carbon",
+            15 to "Dorado & Carbon",
             3 to "Azul Profundo",
             5 to "Morado Noche",
             4 to "Rosa Pastel",
             11 to "Menta Suave (Claro)",
             6 to "Imagen Personalizada de Galeria",
-            13 to "Color Personalizado (Hex)"
+            16 to "Color Personalizado (Hex)"
         )
 
-        val radioGroup = RadioGroup(this)
+        val radioGroup = RadioGroup(this).also { themeRadioGroup = it }
         val currentMode = prefs.getInt("theme_mode", 0)
         for ((id, label) in themes) {
             val rb = RadioButton(this).apply {
@@ -130,9 +131,9 @@ class SettingsActivity : Activity() {
                 .putString("custom_bg_hex", bg)
                 .putString("custom_key_hex", ky)
                 .putString("custom_accent_hex", ac)
-                .putInt("theme_mode", 13)
+                .putInt("theme_mode", 16)
                 .apply()
-            radioGroup.check(1013)
+            radioGroup.check(1016)
             Toast.makeText(this, "Colores aplicados", Toast.LENGTH_SHORT).show()
         })
 
@@ -315,6 +316,7 @@ class SettingsActivity : Activity() {
                     bmp.compress(Bitmap.CompressFormat.JPEG, 85, out)
                 }
                 prefs.edit().putInt("theme_mode", 6).apply()
+                themeRadioGroup.check(1006)
                 Toast.makeText(this, "Fondo guardado", Toast.LENGTH_SHORT).show()
             }
         } else if (requestCode == PICK_AUDIO) {

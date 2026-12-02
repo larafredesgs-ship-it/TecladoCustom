@@ -15,21 +15,8 @@ android {
         versionName "2.0"
     }
 
-    signingConfigs {
-        release {
-            storeFile file("laraclicks.jks")
-            storePassword "laraclicks123"
-            keyAlias "laraclicks"
-            keyPassword "laraclicks123"
-        }
-    }
-
     buildTypes {
-        debug {
-            signingConfig signingConfigs.release
-        }
         release {
-            signingConfig signingConfigs.release
             minifyEnabled false
         }
     }

@@ -15,6 +15,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.text.InputType
+import android.util.TypedValue
 import android.view.textservice.SentenceSuggestionsInfo
 import android.view.textservice.SpellCheckerSession
 import android.view.textservice.SuggestionsInfo
@@ -64,6 +65,7 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
     private var prefSoundVol = 0.85f
     private var prefVibrateEnabled = true
     private var prefVibrateMs = 18
+    private var prefPredictiveEnabled = true
     private var prefKeyPopup = true
     private var prefKeyEffect = 1
     private var cachedRadiusPx = 15f
@@ -194,6 +196,7 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         prefSoundVol = prefs.getInt("sound_volume", 85) / 100f
         prefVibrateEnabled = prefs.getBoolean("vibrate_enabled", true)
         prefVibrateMs = prefs.getInt("vibrate_duration", 18)
+        prefPredictiveEnabled = prefs.getBoolean("predictive_enabled", true)
         prefKeyPopup = true
         prefKeyEffect = 0
         cachedThemeMode = prefs.getInt("theme_mode", 0)
@@ -323,8 +326,8 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
             12 -> Triple(ThemePalette("#990B0F19", "#263248", "#6605080F", "#384764", "#1F293D", "#33415C", "#F8FAFC", "#38BDF8", "#0F172A"), true, 62)
             13 -> Triple(ThemePalette("#A618233C", "#2A3958", "#660D1322", "#3D507A", "#222E4A", "#36466E", "#F1F5F9", "#818CF8", "#FFFFFF"), true, 65)
             14 -> Triple(ThemePalette("#CBD5E1", "#F8FAFC", "#64748B", "#E2E8F0", "#94A3B8", "#64748B", "#0F172A", "#2563EB", "#FFFFFF"), false, 100)
-            12 -> Triple(ThemePalette("#12110E", "#24211B", "#080705", "#383329", "#1B1814", "#2B2720", "#FFF8E7", "#FFD54F", "#12110E"), true, 100)
-            13 -> Triple(ThemePalette(cachedCustomBg, cachedCustomKey, "#000000", cachedCustomKey, cachedCustomKey, cachedCustomAccent, "#FFFFFF", cachedCustomAccent, "#000000"), true, 100)
+            15 -> Triple(ThemePalette("#12110E", "#24211B", "#080705", "#383329", "#1B1814", "#2B2720", "#FFF8E7", "#FFD54F", "#12110E"), true, 100)
+            16 -> Triple(ThemePalette(cachedCustomBg, cachedCustomKey, "#000000", cachedCustomKey, cachedCustomKey, cachedCustomAccent, "#FFFFFF", cachedCustomAccent, "#000000"), true, 100)
             else -> Triple(if (systemDark) iosDark else iosLight, systemDark, 100)
         }
     }
@@ -805,8 +808,6 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
             playSound(k.soundType)
             triggerHaptic()
             if (prefKeyEffect != 0) {
-                val now = SystemClock.uptimeMillis()
-                // Sin efecto onda, RectF(k.rect), now, (now % 97).toInt()))
                 if (activeEffects.size > 24) activeEffects.removeAt(0)
             }
             val st = PointerState(k, x, x, wasShift = isShift)
@@ -853,7 +854,7 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
                     mainHandler.postDelayed(loop, 310)
                 }
                 "space" -> {
-                applyAutoAccentBeforeSeparator()
+                    applyAutoAccentBeforeSeparator()
                     val lp = Runnable { st.isSpaceTrackpad = true }
                     st.timerTask = lp
                     mainHandler.postDelayed(lp, 260)
@@ -863,7 +864,7 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
                 "to_sym2" -> { currentLayer = 2; renderKeyboard() }
                 "to_sym1" -> { currentLayer = 1; renderKeyboard() }
                 "font_menu" -> pal?.let { showFontMenuOverlay(k.rect, it, darkTheme) }
-                "space", "punct_l", "punct_r" -> {
+                "punct_l", "punct_r" -> {
                     val preWord = currentInputConnection?.getTextBeforeCursor(28, 0)?.toString()?.takeLastWhile { it.isLetter() } ?: ""
                     applyAutoAccentBeforeSeparator()
                     if (lastAutoCorrectedFrom == null && preWord.isNotEmpty()) recordTypedWordForLearning(preWord)
@@ -1515,6 +1516,7 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
     }
 
     private fun applyAutoAccentBeforeSeparator() {
+        if (!prefPredictiveEnabled) return
         val ic = currentInputConnection ?: return
         val rawBefore = ic.getTextBeforeCursor(28, 0)?.toString() ?: return
         val before = rawBefore.trimEnd()
@@ -1586,14 +1588,14 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
                 lastAutoCorrectedTo = null
             }
         }
-        val before = ic.getTextBeforeCursor(4, 0)
+        val before = ic.getTextBeforeCursor(64, 0)?.toString().orEmpty()
         var deleteLen = 1
-        if (!before.isNullOrEmpty()) {
-            var idx = before.length - 1
-            var count = 0
-            if (Character.getType(before[idx]) == Character.NON_SPACING_MARK.toInt() && idx > 0) { count++; idx-- }
-            if (idx >= 1 && Character.isLowSurrogate(before[idx]) && Character.isHighSurrogate(before[idx - 1])) count += 2 else count += 1
-            deleteLen = count
+        if (before.isNotEmpty()) {
+            val iterator = java.text.BreakIterator.getCharacterInstance(Locale.getDefault())
+            iterator.setText(before)
+            iterator.last()
+            val start = iterator.previous()
+            if (start != java.text.BreakIterator.DONE) deleteLen = before.length - start
         }
         ic.deleteSurroundingText(deleteLen, 0)
     }
@@ -1672,7 +1674,8 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
-    private fun sp(value: Float): Float = value * resources.displayMetrics.scaledDensity
+    private fun sp(value: Float): Float =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, value, resources.displayMetrics)
 
     override fun onDestroy() {
         try { spellCheckerSession?.close(); spellCheckerSession = null } catch (_: Exception) {}
