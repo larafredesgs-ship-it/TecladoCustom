@@ -252,6 +252,16 @@ class SettingsActivity : Activity() {
             })
         }
         shapeCard.addView(vibSeek)
+        val predSwitch = android.widget.Switch(this).apply {
+            text = "Barra de texto predictivo"
+            textSize = 15f
+            isChecked = prefs.getBoolean("predictive_enabled", true)
+            setPadding(0, dp(14), 0, dp(6))
+            setOnCheckedChangeListener { _, checked ->
+                prefs.edit().putBoolean("predictive_enabled", checked).apply()
+            }
+        }
+        shapeCard.addView(predSwitch)
         root.addView(shapeCard)
 
         val testInput = EditText(this).apply {
