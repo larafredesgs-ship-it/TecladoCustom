@@ -471,11 +471,21 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
 
         val word = rawWord.lowercase()
         val suggestions = LinkedHashSet<String>()
-        val correction = quickTyposMap[word]
+        val learnedWordCorrection = findBestLearnedCorrection(word)
+        val correction = learnedWordCorrection
+            ?: quickTyposMap[word]
             ?: autoAccentMap[word]
             ?: systemSpellCache[word]
         if (correction != null && !correction.equals(word, ignoreCase = true)) {
             suggestions.add(correction)
+        }
+
+        val learnedSuggestions = learnedWordsCount.entries
+            .filter { (candidate, count) -> count >= 2 && candidate.startsWith(word) && candidate != word }
+            .sortedByDescending { it.value }
+        for ((candidate, _) in learnedSuggestions) {
+            suggestions.add(candidate)
+            if (suggestions.size >= 3) break
         }
 
         ensureDictionaryLoaded()
@@ -515,6 +525,7 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
                         }
                         input.deleteSurroundingText(currentWord.length, 0)
                         input.commitText("$replacement ", 1)
+                        recordTypedWordForLearning(replacement)
                         lastAutoCorrectedFrom = null
                         lastAutoCorrectedTo = null
                         updatePredictionBar()
@@ -980,7 +991,7 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
                     mainHandler.postDelayed(loop, 310)
                 }
                 "space" -> {
-                    applyAutoAccentBeforeSeparator()
+                    processWordBeforeSeparator()
                     val lp = Runnable { st.isSpaceTrackpad = true }
                     st.timerTask = lp
                     mainHandler.postDelayed(lp, 260)
@@ -991,9 +1002,7 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
                 "to_sym1" -> { currentLayer = 1; renderKeyboard() }
                 "font_menu" -> pal?.let { showFontMenuOverlay(k.rect, it, darkTheme) }
                 "punct_l", "punct_r" -> {
-                    val preWord = currentInputConnection?.getTextBeforeCursor(28, 0)?.toString()?.takeLastWhile { it.isLetter() } ?: ""
-                    applyAutoAccentBeforeSeparator()
-                    if (lastAutoCorrectedFrom == null && preWord.isNotEmpty()) recordTypedWordForLearning(preWord)
+                    processWordBeforeSeparator()
                     currentInputConnection?.commitText(k.label, 1)
                     st.committedLen = k.label.length
                     updatePredictionBar()
@@ -1604,22 +1613,35 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
 
     private val invalidShortNoise = setOf("hol", "hla", "qie", "porq", "tmb", "wenas", "grasias", "haci", "estoi", "soi", "voi")
 
+    private fun findBestLearnedCorrection(rawLower: String): String? {
+        if (rawLower.length < 3) return null
+        val matches = learnedWordsCount.entries.filter { (candidate, count) ->
+            count >= 2 &&
+                candidate != rawLower &&
+                kotlin.math.abs(candidate.length - rawLower.length) <= 1 &&
+                isEditDistanceOne(rawLower, candidate)
+        }.map { it.key }
+        return matches.singleOrNull()
+    }
+
     private fun findBestGboardCorrection(rawLower: String): String? {
-        if (rawLower.length < 2) return null
+        if (rawLower.length < 2 || (learnedWordsCount[rawLower] ?: 0) >= 2) return null
 
         // 1. Correcciones rapidas garantizadas (hol -> hola, qie -> que, etc.)
         quickTyposMap[rawLower]?.let { return it }
 
-        // 2. Sugerencia del SpellChecker nativo del sistema Android
+        // 2. Diccionario de frecuencia en espanol (12.000 palabras)
+        ensureDictionaryLoaded()
+        if (!invalidShortNoise.contains(rawLower) && dictRank.containsKey(rawLower)) return null
+
+        findBestLearnedCorrection(rawLower)?.let { return it }
+
+        // 3. Sugerencia del SpellChecker nativo del sistema Android
         systemSpellCache[rawLower]?.let { sysCand ->
             if (sysCand != rawLower) return sysCand
         }
 
-        // 3. Diccionario de frecuencia en espanol (12.000 palabras)
-        ensureDictionaryLoaded()
         if (dictWordsList.isEmpty()) return null
-        if (!invalidShortNoise.contains(rawLower) && dictRank.containsKey(rawLower)) return null
-
         val plain = stripAccents(rawLower)
         var bestWord: String? = null
         var bestRank = Int.MAX_VALUE
@@ -1642,27 +1664,27 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         return bestWord
     }
 
-    private fun applyAutoAccentBeforeSeparator() {
-        val ic = currentInputConnection ?: return
-        val rawBefore = ic.getTextBeforeCursor(28, 0)?.toString() ?: return
+    private fun applyAutoAccentBeforeSeparator(): Boolean {
+        val ic = currentInputConnection ?: return false
+        val rawBefore = ic.getTextBeforeCursor(28, 0)?.toString() ?: return false
         val before = rawBefore.trimEnd()
-        if (before.isEmpty() || !before.last().isLetter()) return
+        if (before.isEmpty() || !before.last().isLetter()) return false
         val trailingSpaces = rawBefore.length - before.length
         var start = before.length - 1
         while (start > 0 && before[start - 1].isLetter()) start--
         val rawWord = before.substring(start)
-        if (rawWord.length < 2) return
+        if (rawWord.length < 2) return false
         val lower = rawWord.lowercase()
         val bypassedWord = revertedWordBypass
         revertedWordBypass = null
-        if (bypassedWord == lower) return
+        if (bypassedWord == lower || (learnedWordsCount[lower] ?: 0) >= 2) return false
 
         val correctedLower = quickTyposMap[lower] ?: autoAccentMap[lower] ?: findBestGboardCorrection(lower) ?: when {
             lower.endsWith("cion") && lower.length >= 5 -> lower.dropLast(4) + "ción"
             lower.endsWith("sion") && lower.length >= 5 -> lower.dropLast(4) + "sión"
             else -> null
-        } ?: return
-        if (correctedLower == lower) return
+        } ?: return false
+        if (correctedLower == lower) return false
         val cased = when {
             rawWord.all { it.isUpperCase() } -> correctedLower.uppercase()
             rawWord[0].isUpperCase() -> correctedLower.replaceFirstChar { it.uppercase() }
@@ -1673,6 +1695,17 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         ic.commitText(styledOut + " ".repeat(trailingSpaces), 1)
         lastAutoCorrectedFrom = rawWord
         lastAutoCorrectedTo = styledOut
+        return true
+    }
+
+    private fun processWordBeforeSeparator() {
+        val rawWord = currentInputConnection?.getTextBeforeCursor(28, 0)
+            ?.toString()?.takeLastWhile { it.isLetter() }.orEmpty()
+        val wasBypassed = revertedWordBypass == rawWord.lowercase()
+        val wasAutoCorrected = applyAutoAccentBeforeSeparator()
+        if (rawWord.isNotEmpty() && !wasBypassed && !wasAutoCorrected) {
+            recordTypedWordForLearning(rawWord)
+        }
     }
 
     private fun recordTypedWordForLearning(word: String) {
@@ -1683,7 +1716,7 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         if (next == 2) {
             getSharedPreferences("keyboard_learning", Context.MODE_PRIVATE)
                 .edit()
-                .putStringSet("learned_words", learnedWordsCount.filterValues { it >= 2 }.keys)
+                .putStringSet("learned_words", learnedWordsCount.filterValues { it >= 2 }.keys.toSet())
                 .apply()
         }
     }
@@ -1698,7 +1731,8 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
             val trailingCount = before.length - trimmed.length
             if (trimmed.endsWith(corr)) {
                 ic.deleteSurroundingText(corr.length + trailingCount, 0)
-                ic.commitText(orig, 1)
+                ic.commitText(orig + " ".repeat(trailingCount), 1)
+                recordTypedWordForLearning(orig)
                 revertedWordBypass = orig.lowercase()
                 lastAutoCorrectedFrom = null
                 lastAutoCorrectedTo = null
