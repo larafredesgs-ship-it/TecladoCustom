@@ -585,9 +585,7 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
             // Fila 4 estilo Gboard
             keys.add(CanvasKey("mode_toggle", if (currentLayer == 0) "?123" else "ABC", 4, 1.35f, true, soundType = 1))
             keys.add(CanvasKey("font_menu", fontLabels[currentFontMode], 4, 1.15f, true, isAccentWhenActive = (currentFontMode != 0), soundType = 1))
-            val leftP = if (currentLayer == 2) "<" else ","
-            keys.add(CanvasKey("punct_l", leftP, 4, 0.95f, true))
-            keys.add(CanvasKey("space", "espacio", 4, 3.85f, false, soundType = 1))
+            keys.add(CanvasKey("space", "espacio", 4, 4.80f, false, soundType = 1))
             val rightP = if (currentLayer == 2) ">" else "."
             keys.add(CanvasKey("punct_r", rightP, 4, 0.95f, true, baseChar = rightP[0]))
             keys.add(CanvasKey("enter", "intro", 4, 1.75f, true, soundType = 1))
