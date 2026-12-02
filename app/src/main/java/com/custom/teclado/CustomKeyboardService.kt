@@ -1347,6 +1347,7 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
     private val ignoredAutoWords = HashSet<String>()
     private var lastAutoCorrectedFrom: String? = null
     private var lastAutoCorrectedTo: String? = null
+    private var revertedWordBypass: String? = null
 
     private val autoAccentMap = mapOf(
         "tambien" to "también", "ademas" to "además", "despues" to "después", "atras" to "atrás",
@@ -1537,7 +1538,7 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         }
         val styledOut = if (currentFontMode == 0) cased else cased.map { transformChar(it) }.joinToString("")
         val lowerRaw = rawWord.lowercase()
-        if (ignoredAutoWords.contains(lowerRaw) || (learnedWordsCount[lowerRaw] ?: 0) >= 2) {
+        if (revertedWordBypass == lowerRaw || ignoredAutoWords.contains(lowerRaw) || (learnedWordsCount[lowerRaw] ?: 0) >= 2) {
             lastAutoCorrectedFrom = null
             lastAutoCorrectedTo = null
             return
@@ -1566,21 +1567,19 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         val orig = lastAutoCorrectedFrom
         val corr = lastAutoCorrectedTo
         if (orig != null && corr != null) {
-            val checkBefore = ic.getTextBeforeCursor(corr.length + 1, 0)?.toString() ?: ""
-            if (checkBefore == corr + " " || checkBefore == corr) {
-                ic.deleteSurroundingText(checkBefore.length, 0)
+            val before = ic.getTextBeforeCursor(corr.length + 6, 0)?.toString() ?: ""
+            val trimmed = before.trimEnd(' ')
+            val trailingCount = before.length - trimmed.length
+            if (trimmed.endsWith(corr)) {
+                ic.deleteSurroundingText(corr.length + trailingCount, 0)
                 ic.commitText(orig, 1)
-                ignoredAutoWords.add(orig.lowercase())
-                getSharedPreferences("keyboard_learning", Context.MODE_PRIVATE)
-                    .edit()
-                    .putStringSet("ignored_words", ignoredAutoWords)
-                    .apply()
+                val lowOrig = orig.lowercase()
+                ignoredAutoWords.add(lowOrig)
+                revertedWordBypass = lowOrig
                 lastAutoCorrectedFrom = null
                 lastAutoCorrectedTo = null
                 return
             }
-            lastAutoCorrectedFrom = null
-            lastAutoCorrectedTo = null
         }
         val before = ic.getTextBeforeCursor(4, 0)
         var deleteLen = 1
