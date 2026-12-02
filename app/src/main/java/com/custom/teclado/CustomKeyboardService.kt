@@ -110,7 +110,7 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
     data class CanvasKey(
         val id: String,
         var label: String,
-        val row: Int,
+        var row: Int,
         val weight: Float,
         val isAction: Boolean,
         val isAccentWhenActive: Boolean = false,
@@ -620,6 +620,7 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
             val w = MeasureSpec.getSize(widthMeasureSpec)
             val totalRowsFactor = when (currentLayer) {
                 5, 1 -> 3.60f
+                0 -> if (prefNumberRowEnabled) 4.40f else 3.60f
             else -> 4.40f
             }
             val h = (rowHeightPx * totalRowsFactor).toInt().coerceAtLeast(dp(if (currentLayer == 5 || currentLayer == 1) 165 else 195))
@@ -710,29 +711,21 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
             keys.add(CanvasKey("punct_r", rightP, 4, 0.95f, true, baseChar = rightP[0]))
             keys.add(CanvasKey("enter", "intro", 4, 1.75f, true, soundType = 1))
 
+            if (currentLayer == 0 && !prefNumberRowEnabled) {
+                keys.forEach { if (it.row > 0) it.row-- }
+            }
             if (width > 0) layoutKeys(width)
         }
 
         private fun layoutKeys(totalW: Int) {
             if (totalW <= 0 || rowHeightPx <= 0) return
-            val occupiedHeight = (0..4).sumOf { row ->
-                if (keys.none { it.row == row }) 0.0
-                else (if (row == 0 && (currentLayer == 0 || currentLayer == 2)) {
-                    rowHeightPx * 0.80f
-                } else {
-                    rowHeightPx * 0.90f
-                }).toDouble()
-            }.toFloat()
-            var curY = if (currentLayer == 0 && !prefNumberRowEnabled) {
-                (height - occupiedHeight).coerceAtLeast(0f)
-            } else {
-                0f
-            }
+            var curY = 0f
             for (r in 0..4) {
                 val rowKeys = keys.filter { it.row == r }
                 val totalWeight = rowKeys.sumOf { it.weight.toDouble() }.toFloat()
                 if (totalWeight <= 0f) continue
-                val thisRowH = if (r == 0 && (currentLayer == 0 || currentLayer == 2)) rowHeightPx * 0.80f else rowHeightPx * 0.90f
+                val hasNumberRow = currentLayer == 2 || (currentLayer == 0 && prefNumberRowEnabled)
+                val thisRowH = if (r == 0 && hasNumberRow) rowHeightPx * 0.80f else rowHeightPx * 0.90f
                 var curX = 0f
                 val topY = curY
                 val botY = topY + thisRowH
@@ -1483,6 +1476,7 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
     private val learnedWordsCount = HashMap<String, Int>()
     private var lastAutoCorrectedFrom: String? = null
     private var lastAutoCorrectedTo: String? = null
+    private var revertedWordBypass: String? = null
 
     private val autoAccentMap = mapOf(
         "tambien" to "también", "ademas" to "además", "despues" to "después", "atras" to "atrás",
@@ -1659,6 +1653,10 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         val rawWord = before.substring(start)
         if (rawWord.length < 2) return
         val lower = rawWord.lowercase()
+        val bypassedWord = revertedWordBypass
+        revertedWordBypass = null
+        if (bypassedWord == lower) return
+
         val correctedLower = quickTyposMap[lower] ?: autoAccentMap[lower] ?: findBestGboardCorrection(lower) ?: when {
             lower.endsWith("cion") && lower.length >= 5 -> lower.dropLast(4) + "ción"
             lower.endsWith("sion") && lower.length >= 5 -> lower.dropLast(4) + "sión"
@@ -1701,6 +1699,7 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
             if (trimmed.endsWith(corr)) {
                 ic.deleteSurroundingText(corr.length + trailingCount, 0)
                 ic.commitText(orig, 1)
+                revertedWordBypass = orig.lowercase()
                 lastAutoCorrectedFrom = null
                 lastAutoCorrectedTo = null
                 return
