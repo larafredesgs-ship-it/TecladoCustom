@@ -18,8 +18,18 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.5'
+      - name: Preparar clave de firma
+        if: ${{ secrets.LARACLICKS_KEYSTORE_BASE64 != '' }}
+        env:
+          KEYSTORE_BASE64: ${{ secrets.LARACLICKS_KEYSTORE_BASE64 }}
+        run: echo "$KEYSTORE_BASE64" | base64 --decode > app/laraclicks.jks
       - name: Compilar APK
         run: ./gradlew assembleDebug
+        env:
+          LARACLICKS_STORE_FILE: app/laraclicks.jks
+          LARACLICKS_STORE_PASSWORD: ${{ secrets.LARACLICKS_STORE_PASSWORD }}
+          LARACLICKS_KEY_ALIAS: ${{ secrets.LARACLICKS_KEY_ALIAS }}
+          LARACLICKS_KEY_PASSWORD: ${{ secrets.LARACLICKS_KEY_PASSWORD }}
       - name: Subir APK generado
         uses: actions/upload-artifact@v4
         with:

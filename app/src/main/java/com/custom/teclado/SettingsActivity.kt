@@ -65,8 +65,6 @@ class SettingsActivity : Activity() {
         })
 
         val themes = listOf(
-            12 to "Transparente (Fondo del Teclado)",
-            13 to "Semitransparente con Gradiente",
             14 to "Cobalto & Plata (Combinado)",
             0 to "Automatico (Segun Sistema)",
             1 to "iOS Claro Clasico",
@@ -78,8 +76,12 @@ class SettingsActivity : Activity() {
             15 to "Dorado & Carbon",
             3 to "Azul Profundo",
             5 to "Morado Noche",
-            4 to "Rosa Pastel",
-            11 to "Menta Suave (Claro)",
+            17 to "Lavanda Clara",
+            18 to "Cielo Claro",
+            19 to "Arena Suave",
+            20 to "Morado Medianoche",
+            21 to "Azul Petroleo Oscuro",
+            22 to "Bosque Nocturno",
             6 to "Imagen Personalizada de Galeria",
             16 to "Color Personalizado (Hex)"
         )
@@ -171,7 +173,13 @@ class SettingsActivity : Activity() {
         shapeCard.addView(sectionTitle("3. Forma, Altura y Sonido"))
 
         val shapeSpinner = Spinner(this)
-        val shapes = listOf("Bordes Suaves (iOS)", "Rectangulares", "Muy Redondeados", "Capsula / Ovalados")
+        val shapes = listOf(
+            "Bordes Suaves (iOS)",
+            "Rectangulares",
+            "Muy Redondeados",
+            "Capsula / Ovalados",
+            "Sin forma (solo letras)"
+        )
         shapeSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, shapes)
         shapeSpinner.setSelection(prefs.getInt("key_shape", 0))
         shapeSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
@@ -262,6 +270,21 @@ class SettingsActivity : Activity() {
             })
         }
         shapeCard.addView(vibSeek)
+        val numberRowSwitch = android.widget.Switch(this).apply {
+            text = "Fila numérica en el teclado principal"
+            textSize = 15f
+            isChecked = prefs.getBoolean("number_row_enabled", true)
+            setPadding(0, dp(14), 0, dp(6))
+            setOnCheckedChangeListener { _, checked ->
+                prefs.edit().putBoolean("number_row_enabled", checked).apply()
+            }
+        }
+        shapeCard.addView(numberRowSwitch)
+        shapeCard.addView(TextView(this).apply {
+            text = "Al desactivarla, los números siguen disponibles en el teclado de símbolos."
+            textSize = 13f
+            setTextColor(Color.parseColor("#3A3A3C"))
+        })
         val predSwitch = android.widget.Switch(this).apply {
             text = "Barra de texto predictivo"
             textSize = 15f

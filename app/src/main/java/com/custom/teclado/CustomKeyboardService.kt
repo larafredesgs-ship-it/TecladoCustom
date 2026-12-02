@@ -69,6 +69,7 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
     private var prefVibrateEnabled = true
     private var prefVibrateMs = 18
     private var prefPredictiveEnabled = true
+    private var prefNumberRowEnabled = true
     private var prefKeyPopup = true
     private var prefKeyEffect = 1
     private var cachedRadiusPx = 15f
@@ -79,6 +80,7 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
     private var cachedCustomKey = "#262626"
     private var cachedCustomAccent = "#00E5FF"
     private var cachedHeightMode = 1
+    private var cachedKeyShapeMode = 0
     private var activePalette: ThemePalette? = null
     private var cachedBgDrawable: BitmapDrawable? = null
     private var cachedBgTime = -1L
@@ -205,7 +207,6 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         val learnPrefs = getSharedPreferences("keyboard_learning", Context.MODE_PRIVATE)
         if (learnedWordsCount.isEmpty()) {
             learnPrefs.getStringSet("learned_words", emptySet())?.forEach { learnedWordsCount[it] = 2 }
-            ignoredAutoWords.addAll(learnPrefs.getStringSet("ignored_words", emptySet()) ?: emptySet())
         }
         val prefs = getSharedPreferences("keyboard_prefs", Context.MODE_PRIVATE)
         prefSoundEnabled = prefs.getBoolean("sound_enabled", true)
@@ -213,6 +214,7 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         prefVibrateEnabled = prefs.getBoolean("vibrate_enabled", true)
         prefVibrateMs = prefs.getInt("vibrate_duration", 18)
         prefPredictiveEnabled = prefs.getBoolean("predictive_enabled", true)
+        prefNumberRowEnabled = prefs.getBoolean("number_row_enabled", true)
         prefKeyPopup = true
         prefKeyEffect = 0
         cachedThemeMode = prefs.getInt("theme_mode", 0)
@@ -222,7 +224,8 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         cachedCustomKey = prefs.getString("custom_key_hex", "#262626") ?: "#262626"
         cachedCustomAccent = prefs.getString("custom_accent_hex", "#00E5FF") ?: "#00E5FF"
         cachedHeightMode = prefs.getInt("key_height", 1)
-        val dpVal = when (prefs.getInt("key_shape", 0)) { 1 -> 1; 2 -> 16; 3 -> 50; else -> 5 }
+        cachedKeyShapeMode = prefs.getInt("key_shape", 0).coerceIn(0, 4)
+        val dpVal = when (cachedKeyShapeMode) { 1 -> 1; 2 -> 16; 3 -> 50; else -> 5 }
         cachedRadiusPx = dp(dpVal).toFloat()
     }
 
@@ -339,19 +342,21 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
             1 -> Triple(iosLight, false, 100)
             2 -> Triple(iosDark, true, 100)
             3 -> Triple(ThemePalette("#0D2137", "#19385A", "#081422", "#275180", "#122B47", "#1E426B", "#E3F2FD", "#42A5F5", "#0D2137"), true, 100)
-            4 -> Triple(ThemePalette("#F9D5E5", "#FFFFFF", "#D49EB5", "#FCE4EC", "#F48FB1", "#F06292", "#4A148C", "#D81B60", "#FFFFFF"), false, 100)
             5 -> Triple(ThemePalette("#1A1025", "#2D1E3E", "#0F0816", "#442E5C", "#221630", "#36234B", "#F3E5F5", "#BA68C8", "#1A1025"), true, 100)
             6 -> Triple(iosDark, true, alphaPct)
             7 -> Triple(ThemePalette("#000000", "#141414", "#000000", "#262626", "#0D0D0D", "#1F1F1F", "#FFFFFF", "#00E5FF", "#000000"), true, 100)
             8 -> Triple(ThemePalette("#0A1F18", "#14382C", "#05120E", "#1E5240", "#0F2B22", "#184234", "#E8F5E9", "#00E676", "#0A1F18"), true, 100)
             9 -> Triple(ThemePalette("#24120B", "#3D1F14", "#140905", "#592E1E", "#2E170F", "#472417", "#FFF3E0", "#FF7043", "#24120B"), true, 100)
             10 -> Triple(ThemePalette("#141416", "#232329", "#09090A", "#35353D", "#1B1B20", "#292930", "#F5F5F7", "#FF1744", "#FFFFFF"), true, 100)
-            11 -> Triple(ThemePalette("#D8F3DC", "#FFFFFF", "#95D5B2", "#E8F8EC", "#B7E4C7", "#95D5B2", "#1B4332", "#2D6A4F", "#FFFFFF"), false, 100)
-            12 -> Triple(ThemePalette("#990B0F19", "#263248", "#6605080F", "#384764", "#1F293D", "#33415C", "#F8FAFC", "#38BDF8", "#0F172A"), true, 62)
-            13 -> Triple(ThemePalette("#A618233C", "#2A3958", "#660D1322", "#3D507A", "#222E4A", "#36466E", "#F1F5F9", "#818CF8", "#FFFFFF"), true, 65)
             14 -> Triple(ThemePalette("#CBD5E1", "#F8FAFC", "#64748B", "#E2E8F0", "#94A3B8", "#64748B", "#0F172A", "#2563EB", "#FFFFFF"), false, 100)
             15 -> Triple(ThemePalette("#12110E", "#24211B", "#080705", "#383329", "#1B1814", "#2B2720", "#FFF8E7", "#FFD54F", "#12110E"), true, 100)
             16 -> Triple(ThemePalette(cachedCustomBg, cachedCustomKey, "#000000", cachedCustomKey, cachedCustomKey, cachedCustomAccent, "#FFFFFF", cachedCustomAccent, "#000000"), true, 100)
+            17 -> Triple(ThemePalette("#EDE7F6", "#FFFFFF", "#C5B8D9", "#DDD2EF", "#D8CBE8", "#CBB9E0", "#332347", "#7E57C2", "#FFFFFF"), false, 100)
+            18 -> Triple(ThemePalette("#E6F4FB", "#FFFFFF", "#B7D5E3", "#D3ECF7", "#C6E5F2", "#ABD8EA", "#17384A", "#1683B5", "#FFFFFF"), false, 100)
+            19 -> Triple(ThemePalette("#F4EFE5", "#FFFCF6", "#D5C9B5", "#EEE4D3", "#E8DDCA", "#DCCDB5", "#3D3428", "#9A6B32", "#FFFFFF"), false, 100)
+            20 -> Triple(ThemePalette("#17101F", "#2A1D38", "#0B0710", "#3B2A4D", "#241931", "#352343", "#F4EAFE", "#C084FC", "#21132E"), true, 100)
+            21 -> Triple(ThemePalette("#0B1C22", "#183039", "#061216", "#244752", "#112831", "#1D3D47", "#E2F3F5", "#4DD0E1", "#092027"), true, 100)
+            22 -> Triple(ThemePalette("#102019", "#1D3629", "#07110C", "#2A4A38", "#172D21", "#234332", "#E8F5E9", "#81C784", "#102019"), true, 100)
             else -> Triple(if (systemDark) iosDark else iosLight, systemDark, 100)
         }
     }
@@ -402,22 +407,17 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         updateKeyboardWindowEffect()
 
         val bgFile = File(filesDir, "custom_bg.jpg")
-        if (cachedThemeMode == 6 && bgFile.exists()) {
+        val useCustomBackground = cachedThemeMode == 6 && bgFile.exists()
+        if (useCustomBackground) {
             val mod = bgFile.lastModified()
             if (cachedBgDrawable == null || cachedBgTime != mod) {
                 val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
                 val bmp = BitmapFactory.decodeFile(bgFile.absolutePath, opts)
                 if (bmp != null) { cachedBgDrawable = BitmapDrawable(resources, bmp); cachedBgTime = mod }
             }
-            if (cachedBgDrawable != null) rootContainer.background = cachedBgDrawable else if (cachedThemeMode == 12 || cachedThemeMode == 13) {
-            val colors = if (cachedThemeMode == 12) intArrayOf(Color.parseColor("#8C090D16"), Color.parseColor("#B8131B2E"))
-                         else intArrayOf(Color.parseColor("#99141E30"), Color.parseColor("#B32B1E4A"))
-            rootContainer.background = android.graphics.drawable.GradientDrawable(
-                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, colors
-            )
-        } else {
-            rootContainer.setBackgroundColor(Color.parseColor(palette.bgRoot))
         }
+        if (useCustomBackground && cachedBgDrawable != null) {
+            rootContainer.background = cachedBgDrawable
         } else {
             rootContainer.setBackgroundColor(Color.parseColor(palette.bgRoot))
         }
@@ -462,7 +462,7 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         if (!::predictionRow.isInitialized) return
         predictionRow.removeAllViews()
         val visible = prefPredictiveEnabled && currentLayer in 0..2
-        predictionRow.visibility = View.GONE
+        predictionRow.visibility = if (visible) View.VISIBLE else View.GONE
         if (!visible) return
 
         val before = currentInputConnection?.getTextBeforeCursor(64, 0)?.toString().orEmpty()
@@ -487,7 +487,6 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         }
         if (suggestions.isEmpty()) return
 
-        predictionRow.visibility = View.VISIBLE
         val palette = activePalette ?: getActivePalette().first
         for (suggestion in suggestions.take(3)) {
             val label = when {
@@ -653,7 +652,7 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
                 if (width > 0) layoutKeys(width)
                 return
             }
-            if (currentLayer != 1) {
+            if (currentLayer != 1 && (currentLayer != 0 || prefNumberRowEnabled)) {
                 for (d in listOf("1","2","3","4","5","6","7","8","9","0")) {
                     keys.add(CanvasKey("topnum_$d", transformChar(d[0]), 0, 1f, false, baseChar = d[0]))
                 }
@@ -772,16 +771,19 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
                     else -> if (k.pressed) pressKeyCol else normKeyCol
                 }
 
-                // Sombra inferior 1dp estilo iOS
-                canvas.drawRoundRect(r.left, r.top + dp(1), r.right, r.bottom + dp(1), cachedRadiusPx, cachedRadiusPx, shadowPaint)
-                canvas.drawRoundRect(r, cachedRadiusPx, cachedRadiusPx, keyPaint)
-                if (cachedNeonBorder) {
-                    canvas.drawRoundRect(r, cachedRadiusPx, cachedRadiusPx, borderPaint)
+                if (cachedKeyShapeMode != 4) {
+                    // Sombra inferior 1dp estilo iOS
+                    canvas.drawRoundRect(r.left, r.top + dp(1), r.right, r.bottom + dp(1), cachedRadiusPx, cachedRadiusPx, shadowPaint)
+                    canvas.drawRoundRect(r, cachedRadiusPx, cachedRadiusPx, keyPaint)
+                    if (cachedNeonBorder) {
+                        canvas.drawRoundRect(r, cachedRadiusPx, cachedRadiusPx, borderPaint)
+                    }
                 }
 
                 textPaint.color = when {
                     isAccentBtn -> textAccCol
                     k.id == "shift" && isShift -> accentCol
+                    cachedKeyShapeMode == 4 && k.pressed -> accentCol
                     else -> textNormCol
                 }
                 textPaint.textSize = sp(if (k.isAction && k.label.length > 2) 14f else if (k.id == "space") 15f else 21f)
@@ -1467,10 +1469,8 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
     }
 
     private val learnedWordsCount = HashMap<String, Int>()
-    private val ignoredAutoWords = HashSet<String>()
     private var lastAutoCorrectedFrom: String? = null
     private var lastAutoCorrectedTo: String? = null
-    private var revertedWordBypass: String? = null
 
     private val autoAccentMap = mapOf(
         "tambien" to "también", "ademas" to "además", "despues" to "después", "atras" to "atrás",
@@ -1600,7 +1600,6 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
 
     private fun findBestGboardCorrection(rawLower: String): String? {
         if (rawLower.length < 2) return null
-        if (ignoredAutoWords.contains(rawLower) || (learnedWordsCount[rawLower] ?: 0) >= 2) return null
 
         // 1. Correcciones rapidas garantizadas (hol -> hola, qie -> que, etc.)
         quickTyposMap[rawLower]?.let { return it }
@@ -1660,12 +1659,6 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
             else -> correctedLower
         }
         val styledOut = if (currentFontMode == 0) cased else cased.map { transformChar(it) }.joinToString("")
-        val lowerRaw = rawWord.lowercase()
-        if (revertedWordBypass == lowerRaw || ignoredAutoWords.contains(lowerRaw) || (learnedWordsCount[lowerRaw] ?: 0) >= 2) {
-            lastAutoCorrectedFrom = null
-            lastAutoCorrectedTo = null
-            return
-        }
         ic.deleteSurroundingText(rawWord.length + trailingSpaces, 0)
         ic.commitText(styledOut + " ".repeat(trailingSpaces), 1)
         lastAutoCorrectedFrom = rawWord
@@ -1693,18 +1686,13 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
             val before = ic.getTextBeforeCursor(corr.length + 6, 0)?.toString() ?: ""
             val trimmed = before.trimEnd(' ')
             val trailingCount = before.length - trimmed.length
-            val lowOrig = orig.lowercase()
             if (trimmed.endsWith(corr)) {
                 ic.deleteSurroundingText(corr.length + trailingCount, 0)
                 ic.commitText(orig, 1)
-                ignoredAutoWords.add(lowOrig)
-                revertedWordBypass = lowOrig
                 lastAutoCorrectedFrom = null
                 lastAutoCorrectedTo = null
                 return
-            } else if (trailingCount == 0 && trimmed.length > 1 && trimmed.dropLast(1).endsWith(orig)) {
-                ignoredAutoWords.add(lowOrig)
-                revertedWordBypass = lowOrig
+            } else {
                 lastAutoCorrectedFrom = null
                 lastAutoCorrectedTo = null
             }
