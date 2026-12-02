@@ -13,8 +13,10 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
+import android.view.View
 import android.view.inputmethod.InputMethodManager
 import android.widget.*
+import androidx.annotation.IdRes
 import java.io.File
 import java.io.FileOutputStream
 
@@ -23,6 +25,9 @@ class SettingsActivity : Activity() {
     private val PICK_IMAGE = 101
     private val PICK_AUDIO = 102
     private lateinit var themeRadioGroup: RadioGroup
+    private val themeIdByRadioButtonId = HashMap<Int, Int>()
+    @IdRes
+    private var customThemeRadioButtonId = View.NO_ID
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -90,18 +95,22 @@ class SettingsActivity : Activity() {
         val currentMode = prefs.getInt("theme_mode", 0)
         for ((id, label) in themes) {
             val rb = RadioButton(this).apply {
-                this.id = 1000 + id
+                this.id = View.generateViewId()
                 text = label
                 setTextColor(Color.parseColor("#1C1C1E"))
                 buttonTintList = ColorStateList.valueOf(Color.parseColor("#007AFF"))
                 textSize = 15f
                 setPadding(dp(8), dp(6), dp(8), dp(6))
             }
+            themeIdByRadioButtonId[rb.id] = id
+            if (id == 6) customThemeRadioButtonId = rb.id
             radioGroup.addView(rb)
             if (id == currentMode) radioGroup.check(rb.id)
         }
         radioGroup.setOnCheckedChangeListener { _, checkedId ->
-            prefs.edit().putInt("theme_mode", checkedId - 1000).apply()
+            themeIdByRadioButtonId[checkedId]?.let { themeId ->
+                prefs.edit().putInt("theme_mode", themeId).apply()
+            }
         }
         themeCard.addView(radioGroup)
 
@@ -350,7 +359,7 @@ class SettingsActivity : Activity() {
                     bmp.compress(Bitmap.CompressFormat.JPEG, 85, out)
                 }
                 prefs.edit().putInt("theme_mode", 6).apply()
-                themeRadioGroup.check(1006)
+                themeRadioGroup.check(customThemeRadioButtonId)
                 Toast.makeText(this, "Fondo guardado", Toast.LENGTH_SHORT).show()
             }
         } else if (requestCode == PICK_AUDIO) {

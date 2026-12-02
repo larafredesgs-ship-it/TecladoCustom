@@ -1,5 +1,6 @@
 package com.custom.teclado
 
+import android.app.AlertDialog
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -16,23 +17,39 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.text.InputType
 import android.util.TypedValue
+import android.view.*
 import android.view.textservice.SentenceSuggestionsInfo
 import android.view.textservice.SpellCheckerSession
 import android.view.textservice.SuggestionsInfo
 import android.view.textservice.TextInfo
 import android.view.textservice.TextServicesManager
-import java.util.Locale
-import android.os.SystemClock
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
-import android.view.*
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.*
+import androidx.annotation.RequiresApi
+import com.google.common.util.concurrent.ListenableFuture
+import com.google.mlkit.genai.common.DownloadCallback
+import com.google.mlkit.genai.common.FeatureStatus
+import com.google.mlkit.genai.common.GenAiException
+import com.google.mlkit.genai.proofreading.Proofreading
+import com.google.mlkit.genai.proofreading.ProofreadingRequest
+import com.google.mlkit.genai.proofreading.Proofreader
+import com.google.mlkit.genai.proofreading.ProofreaderOptions
+import com.google.mlkit.genai.rewriting.Rewriting
+import com.google.mlkit.genai.rewriting.RewritingRequest
+import com.google.mlkit.genai.rewriting.Rewriter
+import com.google.mlkit.genai.rewriting.RewriterOptions
 import java.io.File
+import java.util.Locale
+import java.util.concurrent.CancellationException
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executor
 import kotlin.math.abs
 
 class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellCheckerSessionListener {
@@ -60,9 +77,15 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
     private lateinit var overlayLayer: FrameLayout
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val aiExecutor = Executor { command -> mainHandler.post(command) }
     private val audioThread = HandlerThread("KeyAudioThread", android.os.Process.THREAD_PRIORITY_AUDIO).apply { start() }
     private val audioHandler by lazy { Handler(audioThread.looper) }
     @Volatile private var lastSoundTimeMs = 0L
+    private var aiRequestId = 0L
+    private var aiBusy = false
+    private var aiFuture: ListenableFuture<*>? = null
+    private var aiClientCleanup: (() -> Unit)? = null
+    private var aiDialog: AlertDialog? = null
 
     private var prefSoundEnabled = true
     private var prefSoundVol = 0.85f
@@ -273,6 +296,9 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        cancelAiOperation()
+        aiDialog?.dismiss()
+        aiDialog = null
         mainHandler.removeCallbacksAndMessages(null)
         clearOverlay()
         currentLayer = 0
@@ -461,10 +487,30 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
     private fun updatePredictionBar() {
         if (!::predictionRow.isInitialized) return
         predictionRow.removeAllViews()
-        val visible = prefPredictiveEnabled && currentLayer in 0..2
+        val selectedText = getAiSelectedText()
+        val canShowAiAction = selectedText != null && currentLayer in 0..2
+        val visible = currentLayer in 0..2 && (prefPredictiveEnabled || canShowAiAction)
         predictionRow.visibility = if (visible) View.VISIBLE else View.GONE
         if (!visible) return
 
+        if (canShowAiAction) {
+            val palette = activePalette ?: getActivePalette().first
+            predictionRow.addView(TextView(this).apply {
+                text = "✨ IA · texto seleccionado"
+                textSize = 14f
+                gravity = Gravity.CENTER
+                setTextColor(Color.parseColor(palette.accent))
+                isSingleLine = true
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.MATCH_PARENT
+                )
+                setOnClickListener { showAiActions(selectedText) }
+            })
+            return
+        }
+
+        if (!prefPredictiveEnabled) return
         val before = currentInputConnection?.getTextBeforeCursor(64, 0)?.toString().orEmpty()
         val rawWord = before.takeLastWhile { it.isLetter() }
         if (rawWord.length < 2) return
@@ -534,6 +580,313 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
             }
             predictionRow.addView(suggestionView)
         }
+    }
+
+    private fun getAiSelectedText(): String? {
+        val inputType = currentInputEditorInfo?.inputType ?: 0
+        val inputClass = inputType and InputType.TYPE_MASK_CLASS
+        val variation = inputType and InputType.TYPE_MASK_VARIATION
+        val isPasswordField =
+            (inputClass == InputType.TYPE_CLASS_TEXT && variation in setOf(
+                InputType.TYPE_TEXT_VARIATION_PASSWORD,
+                InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
+                InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+            )) ||
+                (inputClass == InputType.TYPE_CLASS_NUMBER &&
+                    variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD)
+        if (isPasswordField) return null
+        return currentInputConnection?.getSelectedText(0)?.toString()?.takeIf { it.isNotBlank() }
+    }
+
+    private fun showAiActions(selectedText: String) {
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("IA local · texto seleccionado")
+            .setItems(arrayOf("Corregir ortografía", "Hacer más formal")) { _, choice ->
+                aiDialog = null
+                runAiTransform(
+                    selectedText,
+                    if (choice == 0) AiAction.PROOFREAD else AiAction.PROFESSIONAL
+                )
+            }
+            .setNegativeButton("Cancelar", null)
+            .create()
+        aiDialog = dialog
+        dialog.setOnDismissListener {
+            if (aiDialog === dialog) aiDialog = null
+        }
+        dialog.show()
+    }
+
+    private enum class AiAction { PROOFREAD, PROFESSIONAL }
+
+    private fun runAiTransform(text: String, action: AiAction) {
+        if (aiBusy) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            showAiNotice("La IA en el dispositivo requiere Android 8 o posterior.")
+            return
+        }
+        if (text.length > 800) {
+            showAiNotice("Selecciona un texto más corto para procesarlo.")
+            return
+        }
+        if (currentInputConnection?.getSelectedText(0)?.toString() != text) {
+            showAiNotice("La selección cambió. Vuelve a seleccionarla e inténtalo otra vez.")
+            return
+        }
+
+        val requestId = ++aiRequestId
+        aiBusy = true
+        showAiProgressDialog()
+        when (action) {
+            AiAction.PROOFREAD -> runProofreading(text, requestId)
+            AiAction.PROFESSIONAL -> runProfessionalRewrite(text, requestId)
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O)
+    private fun runProofreading(text: String, requestId: Long) {
+        try {
+            val options = ProofreaderOptions.builder(this)
+                .setInputType(ProofreaderOptions.InputType.KEYBOARD)
+                .setLanguage(ProofreaderOptions.Language.SPANISH)
+                .build()
+            val proofreader = Proofreading.getClient(options)
+            aiClientCleanup = { proofreader.close() }
+            prepareAiFeature(
+                requestId,
+                proofreader.checkFeatureStatus(),
+                { proofreader.downloadFeature(createAiDownloadCallback(requestId)) }
+            ) {
+                aiDialog?.setMessage("Corrigiendo el texto en el dispositivo…")
+                observeAiFuture(requestId, proofreader.runInference(ProofreadingRequest.builder(text).build())) { result ->
+                    val suggestion = result.results.firstOrNull()?.text
+                    if (suggestion.isNullOrBlank()) {
+                        failAiOperation(requestId, "La IA no devolvió una corrección.")
+                    } else {
+                        completeAiOperation(requestId, text, suggestion, "Corrección sugerida")
+                    }
+                }
+            }
+        } catch (error: RuntimeException) {
+            failAiOperation(requestId, error)
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O)
+    private fun runProfessionalRewrite(text: String, requestId: Long) {
+        try {
+            val options = RewriterOptions.builder(this)
+                .setOutputType(RewriterOptions.OutputType.PROFESSIONAL)
+                .setLanguage(RewriterOptions.Language.SPANISH)
+                .build()
+            val rewriter = Rewriting.getClient(options)
+            aiClientCleanup = { rewriter.close() }
+            prepareAiFeature(
+                requestId,
+                rewriter.checkFeatureStatus(),
+                { rewriter.downloadFeature(createAiDownloadCallback(requestId)) }
+            ) {
+                aiDialog?.setMessage("Reescribiendo el texto en el dispositivo…")
+                observeAiFuture(requestId, rewriter.runInference(RewritingRequest.builder(text).build())) { result ->
+                    val suggestion = result.results.firstOrNull()?.text
+                    if (suggestion.isNullOrBlank()) {
+                        failAiOperation(requestId, "La IA no devolvió una reescritura.")
+                    } else {
+                        completeAiOperation(requestId, text, suggestion, "Versión más formal")
+                    }
+                }
+            }
+        } catch (error: RuntimeException) {
+            failAiOperation(requestId, error)
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O)
+    private fun prepareAiFeature(
+        requestId: Long,
+        statusFuture: ListenableFuture<Int>,
+        downloadFeature: () -> ListenableFuture<*>,
+        runInference: () -> Unit
+    ) {
+        observeAiFuture(requestId, statusFuture) { status ->
+            when (status) {
+                FeatureStatus.AVAILABLE, FeatureStatus.DOWNLOADING -> runInference()
+                FeatureStatus.DOWNLOADABLE ->
+                    confirmAiModelDownload(requestId, downloadFeature, runInference)
+                else -> failAiOperation(
+                    requestId,
+                    "La IA en español no está disponible en este dispositivo."
+                )
+            }
+        }
+    }
+
+    private fun confirmAiModelDownload(
+        requestId: Long,
+        downloadFeature: () -> ListenableFuture<*>,
+        runInference: () -> Unit
+    ) {
+        aiDialog?.dismiss()
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Descargar modelo de IA")
+            .setMessage("Se descargará el modelo necesario y puede requerirse conexión a internet. El texto seleccionado se procesa en el dispositivo y no se envía al servicio de IA.")
+            .setNegativeButton("Ahora no") { _, _ -> cancelAiOperation() }
+            .setPositiveButton("Descargar") { _, _ ->
+                aiDialog = null
+                showAiProgressDialog()
+                aiDialog?.setMessage("Descargando el modelo local…")
+                try {
+                    observeAiFuture(requestId, downloadFeature()) { runInference() }
+                } catch (error: RuntimeException) {
+                    failAiOperation(requestId, error)
+                }
+            }
+            .create()
+        aiDialog = dialog
+        dialog.setOnCancelListener { cancelAiOperation() }
+        dialog.show()
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O)
+    private fun createAiDownloadCallback(requestId: Long) = object : DownloadCallback {
+        override fun onDownloadStarted(bytesToDownload: Long) = Unit
+        override fun onDownloadProgress(totalBytesDownloaded: Long) = Unit
+        override fun onDownloadCompleted() = Unit
+        override fun onDownloadFailed(e: GenAiException) {
+            mainHandler.post { failAiOperation(requestId, e) }
+        }
+    }
+
+    private fun <T> observeAiFuture(
+        requestId: Long,
+        future: ListenableFuture<T>,
+        onSuccess: (T) -> Unit
+    ) {
+        if (!isAiOperationActive(requestId)) {
+            future.cancel(true)
+            return
+        }
+        aiFuture = future
+        future.addListener({
+            if (!isAiOperationActive(requestId)) return@addListener
+            try {
+                val result = future.get()
+                if (isAiOperationActive(requestId)) {
+                    aiFuture = null
+                    onSuccess(result)
+                }
+            } catch (error: InterruptedException) {
+                Thread.currentThread().interrupt()
+                failAiOperation(requestId, error)
+            } catch (error: ExecutionException) {
+                failAiOperation(requestId, error.cause ?: error)
+            } catch (error: CancellationException) {
+                failAiOperation(requestId, error)
+            } catch (error: RuntimeException) {
+                failAiOperation(requestId, error)
+            }
+        }, aiExecutor)
+    }
+
+    private fun showAiProgressDialog() {
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("IA en el dispositivo")
+            .setMessage("Preparando el modelo local…")
+            .setNegativeButton("Cancelar") { _, _ -> cancelAiOperation() }
+            .create()
+        aiDialog = dialog
+        dialog.setOnCancelListener { cancelAiOperation() }
+        dialog.setCanceledOnTouchOutside(false)
+        dialog.show()
+    }
+
+    private fun isAiOperationActive(requestId: Long): Boolean =
+        aiBusy && aiRequestId == requestId
+
+    private fun completeAiOperation(
+        requestId: Long,
+        originalText: String,
+        suggestion: String,
+        title: String
+    ) {
+        if (!isAiOperationActive(requestId)) return
+        finishAiOperation(requestId)
+        if (currentInputConnection?.getSelectedText(0)?.toString() != originalText) {
+            showAiNotice("La selección cambió; no se reemplazó ningún texto.")
+            return
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMessage(suggestion)
+            .setPositiveButton("Reemplazar selección") { _, _ ->
+                val input = currentInputConnection
+                if (input?.getSelectedText(0)?.toString() == originalText) {
+                    input.commitText(suggestion, 1)
+                    lastAutoCorrectedFrom = null
+                    lastAutoCorrectedTo = null
+                    updatePredictionBar()
+                } else {
+                    showAiNotice("La selección cambió; no se reemplazó ningún texto.")
+                }
+            }
+            .setNegativeButton("Cancelar", null)
+            .create()
+        aiDialog = dialog
+        dialog.setOnDismissListener {
+            if (aiDialog === dialog) aiDialog = null
+        }
+        dialog.show()
+    }
+
+    private fun failAiOperation(requestId: Long, error: Throwable) {
+        if (!isAiOperationActive(requestId)) return
+        finishAiOperation(requestId)
+        val detail = error.localizedMessage?.takeIf { it.isNotBlank() }
+        showAiNotice(
+            if (detail == null) "No se pudo procesar el texto con la IA local."
+            else "No se pudo procesar el texto: $detail"
+        )
+    }
+
+    private fun failAiOperation(requestId: Long, message: String) {
+        if (!isAiOperationActive(requestId)) return
+        finishAiOperation(requestId)
+        showAiNotice(message)
+    }
+
+    private fun finishAiOperation(requestId: Long) {
+        if (!isAiOperationActive(requestId)) return
+        aiBusy = false
+        aiFuture?.cancel(true)
+        aiFuture = null
+        aiClientCleanup?.invoke()
+        aiClientCleanup = null
+        aiDialog?.dismiss()
+        aiDialog = null
+    }
+
+    private fun cancelAiOperation() {
+        if (!aiBusy) return
+        aiRequestId++
+        aiBusy = false
+        aiFuture?.cancel(true)
+        aiFuture = null
+        aiClientCleanup?.invoke()
+        aiClientCleanup = null
+        aiDialog?.dismiss()
+        aiDialog = null
+    }
+
+    private fun showAiNotice(message: String) {
+        val dialog = AlertDialog.Builder(this)
+            .setMessage(message)
+            .setPositiveButton("Aceptar", null)
+            .create()
+        aiDialog = dialog
+        dialog.setOnDismissListener {
+            if (aiDialog === dialog) aiDialog = null
+        }
+        dialog.show()
     }
 
     private fun renderUtilityStrip(palette: ThemePalette, alphaPct: Int) {
@@ -1832,6 +2185,9 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, value, resources.displayMetrics)
 
     override fun onDestroy() {
+        cancelAiOperation()
+        aiDialog?.dismiss()
+        aiDialog = null
         try { spellCheckerSession?.close(); spellCheckerSession = null } catch (_: Exception) {}
         clipListener?.let {
             try { (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)?.removePrimaryClipChangedListener(it) } catch (_: Exception) {}
