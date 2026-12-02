@@ -3,6 +3,7 @@ package com.custom.teclado
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.graphics.*
 import android.graphics.drawable.BitmapDrawable
@@ -82,6 +83,17 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
     private var cachedBgDrawable: BitmapDrawable? = null
     private var cachedBgTime = -1L
     private var lastNavColor = 0
+    private val keyboardPrefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == "predictive_enabled") {
+            prefPredictiveEnabled = getSharedPreferences("keyboard_prefs", Context.MODE_PRIVATE)
+                .getBoolean("predictive_enabled", true)
+            updatePredictionBar()
+        } else {
+            refreshCache()
+            reloadSounds()
+            if (::rootContainer.isInitialized) renderKeyboard()
+        }
+    }
 
     private val clipHistory = ArrayList<String>(25)
     private val pinnedClips = LinkedHashSet<String>()
@@ -171,6 +183,8 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         setupClipboardListener()
         refreshCache()
         reloadSounds()
+        getSharedPreferences("keyboard_prefs", Context.MODE_PRIVATE)
+            .registerOnSharedPreferenceChangeListener(keyboardPrefsListener)
     }
 
     private fun setupClipboardListener() {
@@ -371,18 +385,12 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
 
     private fun updateKeyboardWindowEffect() {
         val imeWindow = window?.window ?: return
-        val blurEnabled = cachedThemeMode == 12 || cachedThemeMode == 13
         imeWindow.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val params = imeWindow.attributes
-            if (blurEnabled) {
-                params.flags = params.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
-                params.blurBehindRadius = dp(if (cachedThemeMode == 12) 28 else 18)
-            } else {
-                params.flags = params.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
-                params.blurBehindRadius = 0
-            }
+            params.flags = params.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
+            params.blurBehindRadius = 0
             imeWindow.attributes = params
         }
     }
@@ -981,6 +989,7 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
                     if (lastAutoCorrectedFrom == null && preWord.isNotEmpty()) recordTypedWordForLearning(preWord)
                     currentInputConnection?.commitText(k.label, 1)
                     st.committedLen = k.label.length
+                    updatePredictionBar()
                     if (k.baseChar != '\u0000' && longPressMap.containsKey(k.baseChar)) {
                         scheduleLongPress(st, k)
                     }
@@ -989,6 +998,7 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
                     val out = k.label
                     currentInputConnection?.commitText(out, 1)
                     st.committedLen = out.length
+                    updatePredictionBar()
                     if (isShift && !isCapsLock && k.baseChar.isLetter()) {
                         isShift = false
                         updateShiftLabelsOnly()
@@ -1087,6 +1097,7 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
             if (st.key.id == "space") {
                 if (!st.isSpaceTrackpad && !cancelled) {
                     currentInputConnection?.commitText(" ", 1)
+                    updatePredictionBar()
                 }
                 return
             }
@@ -1627,7 +1638,6 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
     }
 
     private fun applyAutoAccentBeforeSeparator() {
-        if (!prefPredictiveEnabled) return
         val ic = currentInputConnection ?: return
         val rawBefore = ic.getTextBeforeCursor(28, 0)?.toString() ?: return
         val before = rawBefore.trimEnd()
@@ -1793,6 +1803,8 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
         clipListener?.let {
             try { (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)?.removePrimaryClipChangedListener(it) } catch (_: Exception) {}
         }
+        getSharedPreferences("keyboard_prefs", Context.MODE_PRIVATE)
+            .unregisterOnSharedPreferenceChangeListener(keyboardPrefsListener)
         audioThread.quitSafely()
         soundPool.release()
         super.onDestroy()

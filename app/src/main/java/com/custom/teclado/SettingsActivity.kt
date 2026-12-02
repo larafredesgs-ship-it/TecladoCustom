@@ -58,15 +58,15 @@ class SettingsActivity : Activity() {
         val themeCard = createCard()
         themeCard.addView(sectionTitle("2. Color y Estilo del Teclado"))
         themeCard.addView(TextView(this).apply {
-            text = "El desenfoque del fondo funciona en Android 12 o superior. En versiones anteriores se mantiene la transparencia; el borde neon permanece nitido."
+            text = "Los temas translucidos afectan solo el fondo y las teclas del teclado; el texto de la aplicacion permanece nitido."
             textSize = 13f
             setTextColor(Color.parseColor("#3A3A3C"))
             setPadding(0, 0, 0, dp(8))
         })
 
         val themes = listOf(
-            12 to "Transparente Difuminado (Cristal Legible)",
-            13 to "Semitransparente Gradiente",
+            12 to "Transparente (Fondo del Teclado)",
+            13 to "Semitransparente con Gradiente",
             14 to "Cobalto & Plata (Combinado)",
             0 to "Automatico (Segun Sistema)",
             1 to "iOS Claro Clasico",
@@ -272,6 +272,11 @@ class SettingsActivity : Activity() {
             }
         }
         shapeCard.addView(predSwitch)
+        shapeCard.addView(TextView(this).apply {
+            text = "La correccion automatica sigue activa aunque ocultes esta barra."
+            textSize = 13f
+            setTextColor(Color.parseColor("#3A3A3C"))
+        })
         root.addView(shapeCard)
 
         val testInput = EditText(this).apply {
