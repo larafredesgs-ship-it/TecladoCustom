@@ -1570,15 +1570,20 @@ class CustomKeyboardService : InputMethodService(), SpellCheckerSession.SpellChe
             val before = ic.getTextBeforeCursor(corr.length + 6, 0)?.toString() ?: ""
             val trimmed = before.trimEnd(' ')
             val trailingCount = before.length - trimmed.length
+            val lowOrig = orig.lowercase()
             if (trimmed.endsWith(corr)) {
                 ic.deleteSurroundingText(corr.length + trailingCount, 0)
                 ic.commitText(orig, 1)
-                val lowOrig = orig.lowercase()
                 ignoredAutoWords.add(lowOrig)
                 revertedWordBypass = lowOrig
                 lastAutoCorrectedFrom = null
                 lastAutoCorrectedTo = null
                 return
+            } else if (trailingCount == 0 && trimmed.length > 1 && trimmed.dropLast(1).endsWith(orig)) {
+                ignoredAutoWords.add(lowOrig)
+                revertedWordBypass = lowOrig
+                lastAutoCorrectedFrom = null
+                lastAutoCorrectedTo = null
             }
         }
         val before = ic.getTextBeforeCursor(4, 0)
